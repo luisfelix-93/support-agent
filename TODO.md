@@ -88,24 +88,24 @@
 **Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `documentation-writer`  
 **Depende de:** Fase 4  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Atualizar versão para `1.4.0` em `package.json` e `package-lock.json` e validar `src/config/version.test.ts`
-- [ ] Atualizar `.env.example` com `github-copilot` e `GITHUB_COPILOT_CLIENT_ID`
-- [ ] Atualizar `features.md`, `architecture.md` e `docs/api.md` com os novos provedores, fluxo Device Flow + SSE e contratos HTTP
-- [ ] Criar release notes em `docs/release-notes-github-copilot-oauth.md`
-- [ ] Marcar `TODO.md` e `docs/github-copilot-oauth.md` como concluídos e rodar validação final (`npm run build`, `npm run test:unit`)
+- [x] Atualizar versão para `1.4.0` em `package.json` e `package-lock.json` e validar `src/config/version.test.ts`
+- [x] Atualizar `.env.example` com `github-copilot` e `GITHUB_COPILOT_CLIENT_ID`
+- [x] Atualizar `features.md`, `architecture.md` e `docs/api.md` com os novos provedores, fluxo Device Flow + SSE e contratos HTTP
+- [x] Criar release notes em `docs/release-notes-github-copilot-oauth.md`
+- [x] Marcar `TODO.md` e `docs/github-copilot-oauth.md` como concluídos e rodar validação final (`npm run build`, `npm run test:unit`)
 
 ---
 
 ## Definition of Done (Fase 13 — v1.4.0)
 
-- [ ] Frontend inicia autorização GitHub Copilot via Device Flow (`POST /api/auth/copilot/:workspaceId/device`) e recebe confirmação em tempo real via SSE (`GET .../events`)
-- [ ] `githubAccessToken` armazenado criptografado com AES-256-GCM (contexto HKDF `'copilot'`) e bearer token do Copilot cacheado no Redis com renovação automática
-- [ ] Endpoint `GET /api/llm/copilot/:workspaceId/models` lista modelos disponíveis na conta Copilot autenticada
-- [ ] `CopilotAdapter` integrado à `LLMFactory` e `ProcessAgentResponseUseCase` para workspaces com `provider: 'github-copilot'`
-- [ ] Versão elevada para `1.4.0`, documentações (`features.md`, `architecture.md`, `docs/api.md`, `docs/release-notes-github-copilot-oauth.md`) atualizadas e suíte unitária + build 100% aprovados
+- [x] Frontend inicia autorização GitHub Copilot via Device Flow (`POST /api/auth/copilot/:workspaceId/device`) e recebe confirmação em tempo real via SSE (`GET .../events`)
+- [x] `githubAccessToken` armazenado criptografado com AES-256-GCM (contexto HKDF `'copilot'`) e bearer token do Copilot cacheado no Redis com renovação automática
+- [x] Endpoint `GET /api/llm/copilot/:workspaceId/models` lista modelos disponíveis na conta Copilot autenticada
+- [x] `CopilotAdapter` integrado à `LLMFactory` e `ProcessAgentResponseUseCase` para workspaces com `provider: 'github-copilot'`
+- [x] Versão elevada para `1.4.0`, documentações (`features.md`, `architecture.md`, `docs/api.md`, `docs/release-notes-github-copilot-oauth.md`) atualizadas e suíte unitária + build 100% aprovados
 
 ---
 
