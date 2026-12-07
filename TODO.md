@@ -11,18 +11,18 @@
 
 **Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Atualizar `src/domain/LLMConfig.ts` para incluir `'github-copilot'` em `LLMProviderType` e tornar `apiKey?: string` opcional
-- [ ] Criar entidade `src/domain/CopilotAuth.ts` (`workspaceId`, `userId`, `githubAccessToken`, `githubLogin`, `createdAt`, `updatedAt`)
-- [ ] Criar interface `src/domain/ports/ICopilotAuthRepository.ts` (`save`, `findByWorkspaceId`, `deleteByWorkspaceId`, `ensureIndexes`)
-- [ ] Criar `src/repositories/CopilotAuthRepository.ts` persistindo em `copilot_auths` com criptografia `AESEncryptionService` no contexto HKDF `'copilot'`
-- [ ] Criar testes unitários em `src/repositories/CopilotAuthRepository.test.ts`
+- [x] Atualizar `src/domain/LLMConfig.ts` para incluir `'github-copilot'` em `LLMProviderType` e tornar `apiKey?: string` opcional
+- [x] Criar entidade `src/domain/CopilotAuth.ts` (`workspaceId`, `userId`, `githubAccessToken`, `githubLogin`, `createdAt`, `updatedAt`)
+- [x] Criar interface `src/domain/ports/ICopilotAuthRepository.ts` (`save`, `findByWorkspaceId`, `deleteByWorkspaceId`, `ensureIndexes`)
+- [x] Criar `src/repositories/CopilotAuthRepository.ts` persistindo em `copilot_auths` com criptografia `AESEncryptionService` no contexto HKDF `'copilot'`
+- [x] Criar testes unitários em `src/repositories/CopilotAuthRepository.test.ts`
 
 ### Verificação
-- [ ] `npx vitest run src/repositories/CopilotAuthRepository.test.ts` aprovado
-- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npx vitest run src/repositories/CopilotAuthRepository.test.ts` aprovado (1 arquivo, 5 testes)
+- [x] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
