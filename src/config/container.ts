@@ -12,6 +12,7 @@ import { ProcessAgentResponseUse } from '../usecases/ProcessAgentResponseUseCase
 import { ChatWebhookController } from '../controllers/ChatWebhookController.js';
 import { SlackWebhookController } from '../controllers/SlackWebhookController.js';
 import { ChatConfigController } from '../controllers/ChatConfigController.js';
+import { WebChatController } from '../controllers/WebChatController.js';
 import { MongoConnection } from '../infrastructure/database/MongoConnection.js';
 import { TenantRepository } from '../repositories/TenantRepository.js';
 import { ChatRepository } from '../repositories/ChatRepository.js';
@@ -104,7 +105,8 @@ const fallbackSlackChatAdapter = new SlackChatAdapter(
 
 export const chatProviderFactory = new ChatProviderFactory(
     chatConfigRepository,
-    process.env.SLACK_BOT_TOKEN
+    process.env.SLACK_BOT_TOKEN,
+    chatRepository
 );
 
 // ─── Embeddings & Vector Search ──────────────────────
@@ -182,6 +184,7 @@ export const idempotencyGuard = new IdempotencyGuard(redisConnection);
 
 // ─── Controllers ────────────────────────────────────
 export const webhookController = new ChatWebhookController(queueAdapter, idempotencyGuard);
+export const webChatController = new WebChatController(queueAdapter, chatRepository, idempotencyGuard);
 export const chatConfigController = new ChatConfigController(
     registerChatConfigUseCase,
     getChatConfigUseCase

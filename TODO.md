@@ -69,16 +69,16 @@
 **Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
 **Depende de:** T3  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Criar `src/api/webChatRouter.ts` com rotas protegidas por `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
-- [ ] Atualizar `src/config/container.ts` passando `chatRepository` ao `ChatProviderFactory` e exportando `webChatController`
-- [ ] Montar `webChatRouter` sob `/api` em `src/app.ts`
+- [x] Criar `src/api/webChatRouter.ts` com rotas protegidas por `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
+- [x] Atualizar `src/config/container.ts` passando `chatRepository` ao `ChatProviderFactory` e exportando `webChatController`
+- [x] Montar `webChatRouter` sob `/api` em `src/app.ts`
 
 ### Verificação
-- [ ] `npm run build` compila com 0 erros TypeScript strict
-- [ ] `npm run test:unit` aprovado sem regressões
+- [x] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npm run test:unit` aprovado sem regressões (86 arquivos, 747 testes)
 
 ---
 

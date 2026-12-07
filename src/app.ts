@@ -9,6 +9,7 @@ import chatConfigRouter from './api/chatConfigRouter.js';
 import evaluationRouter from './api/evaluationRouter.js';
 import agentRunRouter from './api/agentRunRouter.js';
 import memoryRouter from './api/memoryRouter.js';
+import webChatRouter from './api/webChatRouter.js';
 import { apiRateLimiter, authRateLimiter } from './api/middlewares/rateLimiter.js';
 import { metricsHandler, metricsMiddleware } from './config/metrics.js';
 
@@ -79,6 +80,7 @@ app.use('/api', chatConfigRouter);
 app.use('/api', evaluationRouter);
 app.use('/api', agentRunRouter);
 app.use('/api', memoryRouter);
+app.use('/api', webChatRouter);
 
 export default app;
 
