@@ -40,7 +40,10 @@ O sistema é centrado no domínio e orquestrado pela **Camada Agent Harness**, c
     │   DeepSeek  │   ┌─────────┐         ┌─────────┐                         │
     ├─────────────┤   │ K8s MCP │  ...    │Loki MCP │                         │
     │   Google    │   │(Adapter)│         │(Adapter)│                         │
-    └─────────────┘   └─────────┘         └─────────┘                         │
+    ├─────────────┤   └─────────┘         └─────────┘                         │
+    │   Copilot   │                                                           │
+    │   Adapter   │                                                           │
+    └─────────────┘                                                           │
           │                                                                   │
           │ (Persiste Run) ┌────────────────────────────────────┐             │
           ▼                │      MemoryPromotionWorker         │     │
@@ -163,7 +166,7 @@ Orquestram os fluxos de aplicação sem acoplar a regras específicas de canais:
 
 ### 2.5. Infrastructure (`src/infrastructure`)
 Adaptadores concretos das interfaces de domínio:
-- **LLM**: `OpenAIAdapter`, `AnthropicAdapter`, `GoogleAdapter`, `DeepSeekAdapter`, unificados via `LLMFactory`.
+- **LLM**: `OpenAIAdapter`, `AnthropicAdapter`, `GeminiAdapter`, `CopilotAdapter`, unificados via `LLMFactory`.
 - **MCP & Multi-MCP**: `MCPHttpAdapter` (JSON-RPC 2.0 direto) e `CompositeMCPClient` (agregação de múltiplos servidores MCP com namespacing determinístico `<serverId>__<toolName>`, roteamento inteligente com prefix stripping reverso, circuit breakers isolados e tolerância a falhas parciais).
 - **Tool Governance**: `ToolGovernanceService` para classificação semântica preventiva de risco (`READ_ONLY`, `LOW_RISK`, `HIGH_RISK`, `FORBIDDEN`) e bloqueio preventivo de comandos destrutivos.
 - **Embeddings**: `OpenAIEmbeddingProvider` (vetorização com `text-embedding-3-small`, 1536 dimensões).
@@ -517,4 +520,53 @@ Web Platform (JWT)
 
 - **Segurança & Isolamento Multi-Tenant**: Ambas as rotas exigem Bearer JWT (`authMiddleware`), validação de pertencimento ao workspace (`tenantGuard('workspaceId')` + `authorizeWorkspace` no controller) e filtragem estrita que omite mensagens `system` (saídas brutas de ferramentas MCP e avisos internos do harness).
 - **Persistência Defensiva (`WebChatAdapter`)**: Evita duplicação quando `ProcessAgentResponseUseCase` já salvou a resposta do assistente, mas garante a persistência de fallbacks de erro, bloqueios de tenant inativo e notificações de inatividade emitidas pelo `SessionTimeoutSweeper` (que também reconhece threads com prefixo `web:`).
+
+---
+
+## 10. Autenticação GitHub Copilot Nativa (Device Flow + SSE) & Catálogo de Modelos (Fase 13)
+
+Para eliminar proxies externos e habilitar o uso direto da assinatura **GitHub Copilot** por tenant/workspace, o backend implementa nativamente o fluxo completo de OAuth Device Flow, gestão segura de tokens e catálogo dinâmico de modelos:
+
+```text
+Frontend Modal (Admin JWT)
+   │
+   ├─► POST /api/auth/copilot/:workspaceId/device (requireRole(ADMIN))
+   │        └─► GitHubDeviceAuthService ──► POST https://github.com/login/device/code
+   │                 ├─► Redis: copilot:device:{sessionId} (status='pending', TTL=expiresIn)
+   │                 └─► Background Polling ──► https://github.com/login/oauth/access_token
+   │                          └─► Ao autorizar: CopilotAuthRepository.save() [MongoDB: copilot_auths, AES-256-GCM HKDF 'copilot']
+   │                                           └─► EventEmitter.emit() ──► SSE 'status' ('authorized')
+   │
+   ├─► GET /api/auth/copilot/:workspaceId/device/:sessionId/events (SSE + revalidação pós-subscribe anti-TOCTOU)
+   │        └─► Fallback REST: GET /api/auth/copilot/:workspaceId/device/:sessionId/status
+   │
+   └─► GET /api/llm/copilot/:workspaceId/models
+            └─► CopilotModelCatalogService ──► CopilotTokenService (Redis: copilot:token:{workspaceId})
+                                                    └─► GET https://api.githubcopilot.com/models (timeout 15s)
+
+Execução do Agente & Workers (ProcessAgentResponseUseCase / EvaluationWorker / MemoryPromotionWorker)
+   └─► LLMFactory.create(tenant.llmConfig, { workspaceId })
+            └─► CopilotAdapter ──► CopilotTokenService.getCopilotToken(workspaceId)
+                     └─► OpenAI SDK (baseURL = apiEndpoint validado) + Retry 1x em HTTP 401
+```
+
+### 10.1. Device Flow + SSE com Prevenção de TOCTOU e Fallback Polling
+- **`GitHubDeviceAuthService`**: Inicia o Device Flow no GitHub (`AbortSignal.timeout(15_000)`), persiste o estado temporário da sessão no Redis (`copilot:device:{sessionId}`) e agenda o polling em background respeitando `interval`, `authorization_pending`, `slow_down` (+5s), `expired_token` e erros terminais. Ao receber `access_token`, consulta o login do usuário (`GET https://api.github.com/user`), persiste a credencial no MongoDB e atualiza a sessão no Redis com TTL terminal (`300s`), notificando assinantes via `EventEmitter`.
+- **`CopilotAuthController` (`streamDeviceEvents`)**: Emite imediatamente o estado inicial (`event: status`), assina os eventos da sessão e **revalida `getSessionStatus` logo após a inscrição** para eliminar janelas de corrida (*TOCTOU*) caso a autorização seja concluída entre a leitura inicial e o registro do listener. Mantém heartbeat SSE (`: ping`) a cada `15_000 ms` e encerra o stream automaticamente ao atingir estado terminal (`authorized`, `expired`, `error`).
+- **Fallback Polling**: Caso proxies corporativos bloqueiem conexões SSE de longa duração, o frontend pode consultar `GET /api/auth/copilot/:workspaceId/device/:sessionId/status` usando o mesmo contrato `PublicDeviceSessionState`.
+
+### 10.2. Persistência Segura (`CopilotAuthRepository`)
+- Armazena a entidade `CopilotAuth` na coleção `copilot_auths` com índice único `{ workspaceId: 1 }`.
+- O campo `githubAccessToken` é cifrado em repouso via `AESEncryptionService` com contexto HKDF dedicado `'copilot'`, isolando o material criptográfico das chaves de chat e MCP.
+
+### 10.3. Token Exchange, Cache Redis e Validação de `apiEndpoint` (`CopilotTokenService`)
+- Busca o token em cache na chave `copilot:token:{workspaceId}`. Na ausência ou proximidade de expiração (`CACHE_EXPIRY_BUFFER_SECONDS = 60`), lê o `githubAccessToken` do `CopilotAuthRepository` e executa o token exchange em `https://api.github.com/copilot_internal/v2/token` (`AbortSignal.timeout(15_000)`).
+- Armazena o bearer token no Redis com TTL reduzido por margem de segurança (`REDIS_TTL_BUFFER_SECONDS = 120`, mínimo de `30s`).
+- **Prevenção de SSRF (`resolveApiEndpoint`)**: Valida rigorosamente o `endpoints.api` retornado pelo GitHub, aceitando apenas URLs `https://` sem credenciais embutidas ou porta customizada cujo hostname seja `api.githubcopilot.com` ou subdomínio `*.githubcopilot.com` (caso contrário, faz fallback para `https://api.githubcopilot.com`).
+
+### 10.4. `CopilotAdapter`, `LLMFactory` e `CopilotModelCatalogService`
+- **`CopilotAdapter`**: Implementa `ILLMProvider` (`providerName = 'github-copilot'`) utilizando o SDK `openai` com os headers esperados pela API do Copilot (`Copilot-Integration-Id`, `Editor-Version`, `Editor-Plugin-Version`, `Openai-Intent`). Se a chamada retornar HTTP `401`, invoca `tokenService.invalidateToken(workspaceId)`, solicita um novo bearer token e executa 1 retry transparente.
+- **`LLMFactory` & Workers**: Exige `workspaceId` explícito ao instanciar `github-copilot` (sem fallback silencioso para `apiKey`), sendo propagado em `ProcessAgentResponseUseCase`, `EvaluationWorker` e `MemoryPromotionWorker`.
+- **`CopilotModelCatalogService`**: Consulta `GET <apiEndpoint>/models` com `AbortSignal.timeout(15_000)` e normaliza os metadados (`id`, `name`, `vendor`, `modelPickerEnabled`, `capabilities`) para o endpoint `GET /api/llm/copilot/:workspaceId/models`.
+
 

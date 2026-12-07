@@ -19,6 +19,7 @@ Este documento apresenta o catálogo completo de recursos e capacidades técnica
 11. [Ciclo de Vida Híbrido de Sessão de Investigação (Session Lifecycle)](#11-ciclo-de-vida-híbrido-de-sessão-de-investigação-session-lifecycle)
 12. [Resiliência Operacional contra Timeouts, Anti-Loop Semântico e Síntese Graciosa](#12-resiliência-operacional-contra-timeouts-anti-loop-semântico-e-síntese-graciosa)
 13. [Web Chat na Plataforma & Polling REST (Fase 12)](#13-web-chat-na-plataforma--polling-rest-fase-12)
+14. [Login GitHub Copilot Nativo (Device Flow + SSE) & Catálogo de Modelos (Fase 13)](#14-login-github-copilot-nativo-device-flow--sse--catálogo-de-modelos-fase-13)
 
 ---
 
@@ -57,6 +58,7 @@ O sistema implementa uma camada de abstração unificada (`ILLMProvider`) que pe
 | **Anthropic** | `claude-3-5-sonnet`, `claude-3-opus`, `claude-3-haiku` | Anthropic SDK oficial (Messages API com tool use) |
 | **DeepSeek** | `deepseek-chat` (V3), `deepseek-reasoner` (R1) | OpenAI Compatible API via `baseURL` |
 | **Google Gemini** | `gemini-1.5-pro`, `gemini-1.5-flash` | Google Generative AI SDK |
+| **GitHub Copilot** | Modelos disponíveis na assinatura Copilot do workspace (ex.: `gpt-4o`, `claude-3.5-sonnet`, etc. via catálogo dinâmico) | OAuth Device Flow + Token Exchange + OpenAI Compatible API (`api.githubcopilot.com`) |
 
 - **Troca Transparente**: A configuração do provedor, modelo e chave de API é definida por `tenantId` no MongoDB, sem necessidade de reiniciar a aplicação.
 - **Tradução Automática de Ferramentas**: O Harness converte esquemas de ferramentas MCP para o formato nativo de function calling de cada provedor (ex: OpenAI `tools` vs Anthropic `tools`).
@@ -280,5 +282,29 @@ O Support Agent disponibiliza um canal nativo de **Web Chat** para a plataforma 
   - Aplica allowlist estrita de papéis (`user` e `assistant`), garantindo que mensagens internas `system` (saídas de ferramentas MCP e avisos do harness) nunca sejam expostas ao navegador.
 - **Persistência Defensiva & Ciclo de Vida (`WebChatAdapter` + `SessionTimeoutSweeper`)**:
   - `WebChatAdapter` garante que mensagens de fallback/erro e avisos de inatividade do `SessionTimeoutSweeper` (que reconhece threads `web:`) sejam gravados no `ChatRepository` sem duplicar respostas já persistidas pelo `ProcessAgentResponseUseCase`.
+
+---
+
+## 14. Login GitHub Copilot Nativo (Device Flow + SSE) & Catálogo de Modelos (Fase 13)
+
+O Support Agent suporta o provedor `github-copilot` de forma 100% nativa no backend — sem necessidade de proxy externo — permitindo que cada workspace conecte sua própria conta GitHub Copilot e utilize os modelos incluídos em sua assinatura:
+
+- **OAuth Device Flow Nativo no Backend (`GitHubDeviceAuthService`)**:
+  - Inicia a autorização via `POST /api/auth/copilot/:workspaceId/device` junto ao GitHub (`https://github.com/login/device/code`) usando `GITHUB_COPILOT_CLIENT_ID` (ou o Client ID padrão `Iv1.b507a08c87ecfe98`).
+  - Mantém a sessão temporária no Redis (`copilot:device:{sessionId}`) com expiração automática e executa o polling em background respeitando `interval`, `authorization_pending`, `slow_down`, `expired_token` e `access_denied`.
+- **Streaming SSE em Tempo Real & Fallback Polling (`CopilotAuthController`)**:
+  - Expõe `GET /api/auth/copilot/:workspaceId/device/:sessionId/events` (`text/event-stream`) emitindo eventos `status` instantaneamente quando a sessão transita para `authorized`, `expired` ou `error`, com heartbeat `: ping` a cada 15s e encerramento automático em estados terminais.
+  - Disponibiliza fallback via polling REST (`GET /api/auth/copilot/:workspaceId/device/:sessionId/status`), consulta de status da conexão (`GET /api/auth/copilot/:workspaceId/status`) e desconexão (`DELETE /api/auth/copilot/:workspaceId`).
+- **Armazenamento Criptografado em Repouso (`CopilotAuthRepository`)**:
+  - O `githubAccessToken` obtido no Device Flow é criptografado com **AES-256-GCM** usando derivação de chave **HKDF no contexto `'copilot'`** antes de ser persistido na coleção `copilot_auths` do MongoDB, isolado por `workspaceId`.
+- **Cache de Token de Curta Duração & Retry Automático (`CopilotTokenService` + `CopilotAdapter`)**:
+  - `CopilotTokenService` realiza o token exchange em `https://api.github.com/copilot_internal/v2/token` e armazena o bearer token resultante no Redis (`copilot:token:{workspaceId}`) com margem de segurança para renovação antecipada antes da expiração.
+  - `CopilotAdapter` implementa `ILLMProvider` com o SDK `openai` apontando para o `apiEndpoint` validado (`api.githubcopilot.com`), executando **1 retry automático em erro HTTP `401`** após invalidar o cache no Redis e renovar o bearer token.
+- **RBAC Estrito & Propagação Multi-Tenant nos Workers**:
+  - Todas as rotas exigem JWT (`authMiddleware`), `tenantRateLimiter` e `tenantGuard('workspaceId')`; as rotas mutantes (`POST .../device` e `DELETE /api/auth/copilot/:workspaceId`) exigem adicionalmente `requireRole(Role.ADMIN)`.
+  - O `workspaceId` é obrigatório na `LLMFactory` para `provider === 'github-copilot'` e propagado integralmente no `ProcessAgentResponseUseCase`, `EvaluationWorker` e `MemoryPromotionWorker`.
+- **Catálogo Dinâmico de Modelos (`CopilotModelCatalogService`)**:
+  - O endpoint `GET /api/llm/copilot/:workspaceId/models` consulta dinamicamente os modelos disponíveis na assinatura Copilot do workspace, retornando `{ provider: 'github-copilot', workspaceId, models }`, ou `412 Precondition Failed` quando a conta não estiver conectada.
+
 
 

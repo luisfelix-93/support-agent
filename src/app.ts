@@ -10,6 +10,8 @@ import evaluationRouter from './api/evaluationRouter.js';
 import agentRunRouter from './api/agentRunRouter.js';
 import memoryRouter from './api/memoryRouter.js';
 import webChatRouter from './api/webChatRouter.js';
+import { createCopilotAuthRouter } from './api/copilotAuthRouter.js';
+import { createLlmRouter } from './api/llmRouter.js';
 import { apiRateLimiter, authRateLimiter } from './api/middlewares/rateLimiter.js';
 import { metricsHandler, metricsMiddleware } from './config/metrics.js';
 
@@ -37,7 +39,7 @@ app.use(
     })
 );
 
-import { healthChecker } from './config/container.js';
+import { healthChecker, copilotAuthController, llmModelsController } from './config/container.js';
 
 // ─── Health Checks ───────────────────────────────────
 // Liveness probe (rápido, sem dependências externas)
@@ -64,8 +66,8 @@ app.get('/api/health/ready', async (_req, res) => {
 app.get('/metrics', metricsHandler);
 
 // ─── Rate Limiting ───────────────────────────────────
-// Limite estrito para autenticação e onboarding
-app.use('/api/auth', authRateLimiter);
+// Limite estrito para login e onboarding
+app.use('/api/auth/login', authRateLimiter);
 app.use('/api/onboarding', authRateLimiter);
 
 // Limite geral para todas as outras rotas da API
@@ -81,6 +83,8 @@ app.use('/api', evaluationRouter);
 app.use('/api', agentRunRouter);
 app.use('/api', memoryRouter);
 app.use('/api', webChatRouter);
+app.use('/api', createCopilotAuthRouter(copilotAuthController));
+app.use('/api', createLlmRouter(llmModelsController));
 
 export default app;
 

@@ -57,8 +57,8 @@ export const apiRateLimiter = rateLimit({
             req.path === '/api/health/ready' ||
             req.path.startsWith('/health') ||
             req.path.startsWith('/api/health') ||
-            req.path.startsWith('/auth') ||
-            req.path.startsWith('/api/auth') ||
+            req.path.startsWith('/auth/login') ||
+            req.path.startsWith('/api/auth/login') ||
             req.path.startsWith('/onboarding') ||
             req.path.startsWith('/api/onboarding')
         );
