@@ -17,6 +17,8 @@ Este documento apresenta o catálogo completo de recursos e capacidades técnica
 9. [Observabilidade em Tempo Real](#9-observabilidade-em-tempo-real)
 10. [Support Workflows & Investigação Especializada de Incidentes (Fase 4)](#10-support-workflows--investigação-especializada-de-incidentes-fase-4)
 11. [Ciclo de Vida Híbrido de Sessão de Investigação (Session Lifecycle)](#11-ciclo-de-vida-híbrido-de-sessão-de-investigação-session-lifecycle)
+12. [Resiliência Operacional contra Timeouts, Anti-Loop Semântico e Síntese Graciosa](#12-resiliência-operacional-contra-timeouts-anti-loop-semântico-e-síntese-graciosa)
+13. [Web Chat na Plataforma & Polling REST (Fase 12)](#13-web-chat-na-plataforma--polling-rest-fase-12)
 
 ---
 
@@ -166,8 +168,11 @@ O sistema avalia a qualidade de suas próprias respostas sem necessidade de inte
 - **Google Chat Integration**:
   - Suporte a eventos de mensagens do Google Chat Spaces.
   - Mapeamento dinâmico de `spaceId` para `workspaceId` cadastrado.
+- **Web Chat Integration (Plataforma Web)**:
+  - Recebimento assíncrono via `POST /api/web-chat/messages` (`202 Accepted`) autenticado por JWT e isolado por `tenantGuard('workspaceId')`, com suporte a `threadId` automático (`web:<uuid>`) e idempotência opcional (`x-idempotency-key`).
+  - Entrega de respostas via Polling REST (`GET /api/web-chat/:workspaceId/threads/:threadId/messages`) com filtros incrementais (`?after=`, `?since=`) e omissão estrita de mensagens internas `system`.
 - **Fila e Idempotência**:
-  - Mensagens recebidas dos chats são despachadas para o BullMQ com chaves de deduplicação no Redis para prevenir respostas duplicadas geradas por retries automáticos das plataformas de chat.
+  - Mensagens recebidas dos chats são despachadas para o BullMQ com chaves de deduplicação no Redis (`IdempotencyGuard`) para prevenir respostas duplicadas geradas por retries automáticos das plataformas ou reenvios do cliente.
 
 ---
 
@@ -259,5 +264,21 @@ Para eliminar incidentes de estouro de tempo limite global e evitar ciclos impro
   - O atendimento é finalizado com status `'completed'`, entregando o diagnóstico e resumo das evidências ao operador em vez de abortar com falha genérica (`'failed'`).
 - **Diretriz Operacional Anti-Redundância de Schemas**:
   - Orienta o agente a nunca chamar `discover_postgres_schema` mais de uma vez para a mesma tabela, procedendo imediatamente à consulta analítica.
+
+---
+
+## 13. Web Chat na Plataforma & Polling REST (Fase 12)
+
+O Support Agent disponibiliza um canal nativo de **Web Chat** para a plataforma web do produto, reutilizando integralmente o pipeline assíncrono no BullMQ e o ciclo de vida de sessões:
+
+- **Envio Assíncrono (`POST /api/web-chat/messages`)**:
+  - Protegido por `authMiddleware` (JWT), `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`.
+  - Valida tamanho e integridade do texto (`1..16000` caracteres), gera `threadId` no padrão `web:<uuid>` quando omitido e suporta deduplicação via header `x-idempotency-key` / `idempotency-key`.
+  - Despacha para a fila `message-processing` com `spaceId = web:<workspaceId>` e `source = 'web'`, dispensando cadastro prévio de `SpaceMapping`.
+- **Polling REST Incremental (`GET /api/web-chat/:workspaceId/threads/:threadId/messages`)**:
+  - Consulta o histórico persistido no `ChatRepository` com suporte a filtros incrementais por cursor de mensagem (`?after=<messageId>`) ou timestamp ISO-8601 (`?since=<ISO-8601>`).
+  - Aplica allowlist estrita de papéis (`user` e `assistant`), garantindo que mensagens internas `system` (saídas de ferramentas MCP e avisos do harness) nunca sejam expostas ao navegador.
+- **Persistência Defensiva & Ciclo de Vida (`WebChatAdapter` + `SessionTimeoutSweeper`)**:
+  - `WebChatAdapter` garante que mensagens de fallback/erro e avisos de inatividade do `SessionTimeoutSweeper` (que reconhece threads `web:`) sejam gravados no `ChatRepository` sem duplicar respostas já persistidas pelo `ProcessAgentResponseUseCase`.
 
 

@@ -158,7 +158,7 @@ Runtime desacoplado encarregado de executar o ciclo de vida do agente:
 
 ### 2.4. Use Cases (`src/usecases`)
 Orquestram os fluxos de aplicação sem acoplar a regras específicas de canais:
-- `ProcessAgentResponseUseCase`: Ponto de entrada chamado por webhooks ou workers para carregar contexto e invocar o Harness.
+- `ProcessAgentResponseUseCase`: Ponto de entrada chamado por webhooks ou workers para carregar contexto e invocar o Harness. Suporta resolução via `SpaceMapping` (Slack / Google Chat) ou resolução direta via prefixo `web:<workspaceId>` para o canal Web Chat, mantendo os guards cross-tenant.
 - `RegisterTenantUseCase`, `RegisterUserUseCase`, `LoginUserUseCase`, `RegisterChatConfigUseCase`.
 
 ### 2.5. Infrastructure (`src/infrastructure`)
@@ -167,6 +167,7 @@ Adaptadores concretos das interfaces de domínio:
 - **MCP & Multi-MCP**: `MCPHttpAdapter` (JSON-RPC 2.0 direto) e `CompositeMCPClient` (agregação de múltiplos servidores MCP com namespacing determinístico `<serverId>__<toolName>`, roteamento inteligente com prefix stripping reverso, circuit breakers isolados e tolerância a falhas parciais).
 - **Tool Governance**: `ToolGovernanceService` para classificação semântica preventiva de risco (`READ_ONLY`, `LOW_RISK`, `HIGH_RISK`, `FORBIDDEN`) e bloqueio preventivo de comandos destrutivos.
 - **Embeddings**: `OpenAIEmbeddingProvider` (vetorização com `text-embedding-3-small`, 1536 dimensões).
+- **Canais de Chat**: `GoogleChatAdapter`, `SlackChatAdapter` e `WebChatAdapter` (persistência defensiva no `ChatRepository` com deduplicação para viabilizar polling REST), instanciados dinamicamente via `ChatProviderFactory`.
 - **Memória & Filas**: `RedisShortTermMemory` (ioredis), `BullMQAdapter` e workers (`BullMQWorker`, `MemoryPromotionWorker`, `EvaluationWorker`).
 - **Segurança**: `AESEncryptionService` (AES-256-GCM para segredos em repouso e chaves MCP).
 
@@ -378,7 +379,7 @@ O `ToolGovernanceService` intercepta chamadas de ferramentas prevenindo ações 
    - Cada servidor MCP registrado mantém seu próprio estado de `CircuitBreaker`.
    - Falhas consecutivas em um servidor (ex: Loki) não afetam a disponibilidade dos outros (ex: Kubernetes).
 2. **Idempotência**:
-   - Webhooks de mensageria (Slack / Google Chat) utilizam chaves de idempotência baseadas em `eventId` ou hash da mensagem no Redis para prevenir respostas duplicadas.
+   - Webhooks de mensageria (Slack / Google Chat) e o canal Web Chat (`x-idempotency-key` / `idempotency-key` no `WebChatController`) utilizam chaves de idempotência baseadas em `eventId` ou hash SHA-256 no Redis (`IdempotencyGuard`) para prevenir respostas duplicadas.
 3. **Limites de Execução e Trava Anti-Loop (Guardrails)**:
    - `ExecutionPolicy` limita a execução a 12 iterações por turno para permitir diagnósticos aprofundados sem interrupções precoces.
    - Detecção ativa de estagnação: intercepta loops repetitivos de ferramentas consecutivas idênticas (`maxIdenticalToolCalls: 2`) com fallback orientado a síntese.
@@ -486,4 +487,34 @@ A coleção `investigation_sessions` no MongoDB armazena o histórico auditável
 - `{ id: 1 }` (único)
 - `{ workspaceId: 1, threadId: 1, status: 1 }` (recuperação da sessão ativa)
 - `{ status: 1, lastInteractionAt: 1 }` (varredura rápida de inatividade para o `SessionTimeoutSweeper`)
+
+---
+
+## 9. Canal Web Chat & Polling REST (Fase 12)
+
+Para permitir atendimento direto pela plataforma web mantendo o desacoplamento assíncrono, o canal `web` reutiliza a fila `BullMQ` (`BullMQAdapter` → `BullMQWorker`) e o `ChatRepository` (MongoDB):
+
+```text
+Web Platform (JWT)
+   │
+   ├─► POST /api/web-chat/messages (authMiddleware + tenantRateLimiter + tenantGuard + auditLogger)
+   │        └─► WebChatController.sendMessage()
+   │                 └─► BullMQAdapter.dispatchMessageProcessing("web:<workspaceId>", threadId, text, "web")
+   │                          │
+   │                          ▼
+   │                     BullMQWorker ──► ChatProviderFactory.getProvider("web:<workspaceId>", "web")
+   │                                           └─► WebChatAdapter(workspaceId, chatRepository)
+   │                          │
+   │                          ▼
+   │                     ProcessAgentResponseUseCase ("web:<workspaceId>" -> workspaceId direto)
+   │                          └─► ChatRepository.save(context)  [MongoDB: threads]
+   │
+   └─► GET /api/web-chat/:workspaceId/threads/:threadId/messages (authMiddleware + tenantGuard + auditLogger)
+            └─► WebChatController.getMessages()
+                     └─► ChatRepository.findById(threadId, workspaceId)
+                              └─► Filtra estritamente role IN ('user', 'assistant') + ?after= / ?since=
+```
+
+- **Segurança & Isolamento Multi-Tenant**: Ambas as rotas exigem Bearer JWT (`authMiddleware`), validação de pertencimento ao workspace (`tenantGuard('workspaceId')` + `authorizeWorkspace` no controller) e filtragem estrita que omite mensagens `system` (saídas brutas de ferramentas MCP e avisos internos do harness).
+- **Persistência Defensiva (`WebChatAdapter`)**: Evita duplicação quando `ProcessAgentResponseUseCase` já salvou a resposta do assistente, mas garante a persistência de fallbacks de erro, bloqueios de tenant inativo e notificações de inatividade emitidas pelo `SessionTimeoutSweeper` (que também reconhece threads com prefixo `web:`).
 
