@@ -1,114 +1,140 @@
-# TODO — Fase 11: Resiliência contra Timeouts, Anti-Loop Semântico e Síntese Graciosa no AgentHarness
+# TODO — Fase 12: Webhook e Polling para Chat na Plataforma Web
 
-> Checklist operacional de implementação para acompanhamento contínuo da Fase 11 (Mitigação de Timeouts do AgentHarness).  
+> Checklist operacional de implementação para acompanhamento contínuo da Fase 12 (Web Chat Webhook & Polling REST).  
 > Marque `[x]` conforme cada item for concluído.  
-> Plano de referência: [harness-timeout-mitigation.md](harness-timeout-mitigation.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
-> Fase anterior: [Fase 10 Concluída](docs/release-notes-mcp-output-sanitization.md)  
+> Plano de referência: [web-chat-webhook.md](docs/web-chat-webhook.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
+> Fase anterior: [Fase 11 Concluída](docs/release-notes-harness-timeout-mitigation.md)  
 
 ---
 
-## Sub-Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo no `AgentHarness`
+## Tarefa 1 (T1): Contrato `IQueueService`, `WebChatAdapter` e `ChatProviderFactory`
 
-**Branch:** `fix/harness-timeout-mitigation`  
+**Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
-**Status:** Concluída ✅  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Criar branch dedicada `fix/harness-timeout-mitigation` a partir de `dev`
-- [x] Implementar helper de extração de recurso principal `getToolTargetKey(toolCall)` em `src/harness/AgentHarness.ts` (extraindo campos como `table_name`, `query`, `service`, `app`, `endpoint`)
-- [x] Atualizar rastreamento de estagnação no loop `while` do `AgentHarness.ts`:
-  - [x] Rastrear repetições consecutivas da mesma ferramenta sobre o mesmo alvo principal (`consecutiveTargetCalls`)
-  - [x] Bloquear reexecuções redundantes que variem apenas formatação cosmética (ex: `output_format: json` vs `markdown`)
-  - [x] Injetar mensagem de sistema instruindo o agente a sintetizar com os dados já obtidos quando o limite for atingido
-- [x] Criar testes unitários em `src/harness/AgentHarness.test.ts`:
-  - [x] Testar bloqueio de chamadas repetidas da mesma ferramenta com parâmetros cosmetizados sobre o mesmo recurso
-  - [x] Garantir que chamadas legítimas a recursos distintos ou ferramentas diferentes não sejam bloqueadas
+- [ ] Atualizar `src/domain/ports/IQueueService.ts` para aceitar `'google' | 'slack' | 'web'` em `dispatchMessageProcessing`
+- [ ] Atualizar assinatura de `source` em `src/infrastructure/queue/BullMQAdapter.ts` e `src/infrastructure/queue/QStashAdapter.ts`
+- [ ] Criar `src/infrastructure/chat/WebChatAdapter.ts` implementando `IChatProvider` com persistência defensiva e deduplicação no `ChatRepository`
+- [ ] Criar testes unitários em `src/infrastructure/chat/WebChatAdapter.test.ts`
+- [ ] Atualizar `src/infrastructure/chat/ChatProviderFactory.ts` para suportar `source === 'web'` normalizando prefixo `web:`
+- [ ] Atualizar testes unitários em `src/infrastructure/chat/ChatProviderFactory.test.ts`
 
 ### Verificação
-- [x] `npm test -- src/harness/AgentHarness.test.ts` aprovado (22/22 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npx vitest run src/infrastructure/chat/WebChatAdapter.test.ts src/infrastructure/chat/ChatProviderFactory.test.ts src/infrastructure/queue/BullMQAdapter.test.ts` aprovado
+- [ ] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
-## Sub-Fase 11B: Síntese Graciosa por Proximidade de Timeout Global (`Graceful Timeout Drain`)
+## Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
 
-**Branch:** `fix/harness-timeout-mitigation`  
+**Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
-**Depende de:** Sub-Fase 11A  
-**Status:** Concluída ✅  
+**Depende de:** T1  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Atualizar `src/harness/ExecutionPolicy.ts`:
-  - [x] Adicionar `timeoutDrainMarginMs?: number` (padrão: 20000 ou via variável `TIMEOUT_DRAIN_MARGIN_MS`)
-- [x] Atualizar o loop iterativo em `src/harness/AgentHarness.ts`:
-  - [x] Calcular `remainingMs = maxRunTimeMs - (Date.now() - startTime)` antes de solicitar nova ferramenta
-  - [x] Se `remainingMs <= timeoutDrainMarginMs`, interromper solicitações de novas ferramentas
-  - [x] Injetar mensagem de aviso de sistema com instrução de síntese imediata
-  - [x] Chamar `generateLlmWithTimeout` com ferramentas vazias `[]` e timeout restrito à margem restante
-  - [x] Finalizar o `AgentRun` com status de sucesso/concluído e resposta diagnóstica útil ao operador (evitando status `failed`)
-- [x] Criar testes unitários em `src/harness/AgentHarness.test.ts`:
-  - [x] Testar acionamento do Graceful Drain por margem de tempo
-  - [x] Testar retorno da síntese em vez de falha genérica de timeout
+- [ ] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para extrair `workspaceId` direto quando `spaceId` iniciar com `web:`, mantendo guards cross-tenant e `tenant.isActive`
+- [ ] Atualizar `src/services/SessionTimeoutSweeper.ts` para reconhecer `threadId` com prefixo `web:` como canal `'web'` e evitar duplicação ao persistir no `ChatRepository`
+- [ ] Atualizar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/services/SessionTimeoutSweeper.test.ts`
 
 ### Verificação
-- [x] `npm test -- src/harness/AgentHarness.test.ts` aprovado (25/25 testes)
-- [x] `npm test -- src/harness/ExecutionPolicy.test.ts` aprovado (4/4 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npx vitest run src/usecases/ProcessAgentResponseUseCase.test.ts src/services/SessionTimeoutSweeper.test.ts` aprovado
+- [ ] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
-## Sub-Fase 11C: Calibração de Configurações, Documentação de Env & Diretrizes do Prompt
+## Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
 
-**Branch:** `fix/harness-timeout-mitigation`  
-**Responsável:** `backend-specialist` / `prompt-engineer`  
-**Depende de:** Sub-Fase 11B  
-**Status:** Concluída ✅  
+**Branch:** `feature/web-chat-webhook`  
+**Responsável:** `backend-specialist`  
+**Depende de:** T1, T2  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Atualizar `.env.example`:
-  - [x] Documentar `TIMEOUT_DRAIN_MARGIN_MS=20000`
-- [x] Atualizar diretrizes operacionais em `src/harness/InvestigationEngine.ts`:
-  - [x] Instrução explícita no playbook proibindo redescoberta de schemas já obtidos
-- [x] Atualizar testes em:
-  - [x] `src/harness/ExecutionPolicy.test.ts` (testar nova propriedade e fallback de env)
-  - [x] `src/harness/InvestigationEngine.test.ts` (validar novas diretrizes no prompt montado)
+- [ ] Criar `src/controllers/WebChatController.ts`:
+  - [ ] `sendMessage`: validar JWT/workspaceId, validar `text`, verificar idempotência (`x-idempotency-key`), gerar/reutilizar `threadId` (`web:<uuid>`) e despachar para `IQueueService` retornando `202`
+  - [ ] `getMessages`: validar JWT/workspaceId, ler `ChatRepository`, filtrar estritamente `role === 'user' || role === 'assistant'` (ocultando `system`) e suportar `?after=` e `?since=`
+- [ ] Criar testes unitários em `src/controllers/WebChatController.test.ts`
 
 ### Verificação
-- [x] `npm test -- src/harness/ExecutionPolicy.test.ts` aprovado (4/4 testes)
-- [x] `npm test -- src/harness/InvestigationEngine.test.ts` aprovado (11/11 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npx vitest run src/controllers/WebChatController.test.ts` aprovado
+- [ ] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
-## Sub-Fase 11D: Validação E2E, Testes de Regressão & Documentação
+## Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
 
-**Branch:** `fix/harness-timeout-mitigation`  
-**Responsável:** `qa-engineer` / `backend-specialist`  
-**Depende de:** Sub-Fases 11A, 11B e 11C concluídas  
-**Status:** Concluída ✅  
+**Branch:** `feature/web-chat-webhook`  
+**Responsável:** `backend-specialist`  
+**Depende de:** T3  
+**Status:** Pendente ⏳  
 
-### Implementação & Testes
-- [x] Executar suíte completa de testes:
-  - [x] `npm test` (garantir aprovação de 100% dos testes unitários sem regressão - 93 arquivos, 733 testes)
-  - [x] `npm run test:integration` (validar integrações do harness e do MCP - 10 arquivos, 19 testes)
-- [x] Atualizar documentação técnica:
-  - [x] `architecture.md` (documentar fluxo de Graceful Timeout Drain e Anti-Loop Semântico)
-  - [x] `features.md` (documentar a capacidade de síntese defensiva contra timeout)
-  - [x] `TODO.md`
-- [x] Criar release notes técnico em `docs/release-notes-harness-timeout-mitigation.md`
+### Implementação
+- [ ] Criar `src/api/webChatRouter.ts` com rotas protegidas por `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
+- [ ] Atualizar `src/config/container.ts` passando `chatRepository` ao `ChatProviderFactory` e exportando `webChatController`
+- [ ] Montar `webChatRouter` sob `/api` em `src/app.ts`
+
+### Verificação
+- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npm run test:unit` aprovado sem regressões
 
 ---
 
-## Definition of Done (Fase 11)
+## Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança
 
-- [x] Repetições da mesma ferramenta para o mesmo recurso com parâmetros cosméticos alternados são interrompidas na 2ª tentativa
-- [x] O `AgentHarness` não é abortado sem resposta útil ao se aproximar de `maxRunTimeMs`; o agente realiza o drain gracioso com resumo das evidências
-- [x] Suíte de testes unitários e de integração 100% aprovada (93 arquivos unitários, 10 de integração, 752 testes no total)
-- [x] TypeScript strict sem warnings ou erros de compilação (`npm run build`)
+**Branch:** `feature/web-chat-webhook`  
+**Responsáveis:** `test-engineer` + `security-auditor`  
+**Depende de:** T4  
+**Status:** Pendente ⏳  
+
+### Implementação & Auditoria
+- [ ] Criar `src/api/webChatRouter.test.ts` cobrindo autenticação (`401`), isolamento multi-tenant (`403`), envio (`202`), polling (`200`, filtros `after`/`since`, omissão de `system`) e fluxo E2E simulado
+- [ ] Executar auditoria de segurança e validação estática (`security_scan.py` e `lint_runner.py`)
+
+### Verificação
+- [ ] `npm run test:unit` aprovado (100% da suíte)
+- [ ] `security_scan.py` e `lint_runner.py` sem vulnerabilidades críticas
+
+---
+
+## Tarefa 6 (T6): Documentação de API, Release Notes e Fechamento
+
+**Branch:** `feature/web-chat-webhook`  
+**Responsável:** `documentation-writer`  
+**Depende de:** T5  
+**Status:** Pendente ⏳  
+
+### Implementação
+- [ ] Atualizar `docs/api.md` com contratos de `POST /api/web-chat/messages` e `GET /api/web-chat/:workspaceId/threads/:threadId/messages`
+- [ ] Criar release notes técnico em `docs/release-notes-web-chat-webhook.md`
+- [ ] Atualizar `docs/web-chat-webhook.md` marcando Phase X como concluída
+- [ ] Executar validação final (`npm run build` e `npm run test:unit`)
+
+---
+
+## Definition of Done (Fase 12)
+
+- [ ] Plataforma web envia mensagens autenticadas via JWT (`202 Accepted`) e consulta respostas via Polling REST (`200 OK`)
+- [ ] Isolamento multi-tenant garantido (`401`/`403`) e mensagens `system` nunca expostas ao frontend
+- [ ] Suíte unitária e build TypeScript strict 100% aprovados
+- [ ] Release notes publicado em `docs/release-notes-web-chat-webhook.md`
 
 ---
 
 ## Histórico de Fases Anteriores Concluídas
+
+<details>
+<summary><b>Fase 11: Resiliência contra Timeouts, Anti-Loop Semântico e Síntese Graciosa no AgentHarness — Concluída ✅</b></summary>
+
+- [x] Sub-Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo no `AgentHarness`
+- [x] Sub-Fase 11B: Síntese Graciosa por Proximidade de Timeout Global (`Graceful Timeout Drain`)
+- [x] Sub-Fase 11C: Calibração de Configurações, Documentação de Env & Diretrizes do Prompt
+- [x] Sub-Fase 11D: Validação E2E, Testes de Regressão & Documentação
+- [x] 100% de testes aprovados (93 arquivos unitários, 10 de integração, 752 testes no total)
+- [x] Documento consolidado: [docs/release-notes-harness-timeout-mitigation.md](docs/release-notes-harness-timeout-mitigation.md)
+</details>
 
 <details>
 <summary><b>Fase 10: Sanitização de Saída MCP & Ancoragem de Hipóteses com Disclaimer — Concluída ✅</b></summary>
