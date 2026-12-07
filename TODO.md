@@ -50,17 +50,17 @@
 **Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
 **Depende de:** T1, T2  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Criar `src/controllers/WebChatController.ts`:
-  - [ ] `sendMessage`: validar JWT/workspaceId, validar `text`, verificar idempotência (`x-idempotency-key`), gerar/reutilizar `threadId` (`web:<uuid>`) e despachar para `IQueueService` retornando `202`
-  - [ ] `getMessages`: validar JWT/workspaceId, ler `ChatRepository`, filtrar estritamente `role === 'user' || role === 'assistant'` (ocultando `system`) e suportar `?after=` e `?since=`
-- [ ] Criar testes unitários em `src/controllers/WebChatController.test.ts`
+- [x] Criar `src/controllers/WebChatController.ts`:
+  - [x] `sendMessage`: validar JWT/workspaceId, validar `text`, verificar idempotência (`x-idempotency-key`), gerar/reutilizar `threadId` (`web:<uuid>`) e despachar para `IQueueService` retornando `202`
+  - [x] `getMessages`: validar JWT/workspaceId, ler `ChatRepository`, filtrar estritamente `role === 'user' || role === 'assistant'` (ocultando `system`) e suportar `?after=` e `?since=`
+- [x] Criar testes unitários em `src/controllers/WebChatController.test.ts`
 
 ### Verificação
-- [ ] `npx vitest run src/controllers/WebChatController.test.ts` aprovado
-- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npm test -- src/controllers/WebChatController.test.ts` aprovado (1 arquivo, 15 testes)
+- [x] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
