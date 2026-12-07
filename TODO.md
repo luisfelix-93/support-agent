@@ -31,17 +31,17 @@
 **Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
 **Depende de:** Fase 1  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Criar `src/infrastructure/llm/GitHubDeviceAuthService.ts` com início de Device Flow (`POST https://github.com/login/device/code`), sessão temporária no Redis (`copilot:device:{sessionId}`), polling em background (`authorization_pending`, `slow_down`, `expired_token`, `access_denied`), `EventEmitter` para SSE, isolamento por `workspaceId`, `getConnectionStatus`, `disconnect` e `dispose()`
-- [ ] Criar `src/controllers/CopilotAuthController.ts` com `authorizeWorkspace`, `startDeviceFlow`, `getDeviceStatus`, `streamDeviceEvents` (SSE com heartbeat e encerramento automático em estado terminal), `getConnectionStatus` e `disconnect`
-- [ ] Criar `src/api/copilotAuthRouter.ts` protegendo as rotas com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
-- [ ] Criar testes unitários em `src/infrastructure/llm/GitHubDeviceAuthService.test.ts` e `src/controllers/CopilotAuthController.test.ts`
+- [x] Criar `src/infrastructure/llm/GitHubDeviceAuthService.ts` com início de Device Flow (`POST https://github.com/login/device/code`), sessão temporária no Redis (`copilot:device:{sessionId}`), polling em background (`authorization_pending`, `slow_down`, `expired_token`, `access_denied`), `EventEmitter` para SSE, isolamento por `workspaceId`, `getConnectionStatus`, `disconnect` e `dispose()`
+- [x] Criar `src/controllers/CopilotAuthController.ts` com `authorizeWorkspace`, `startDeviceFlow`, `getDeviceStatus`, `streamDeviceEvents` (SSE com heartbeat e encerramento automático em estado terminal), `getConnectionStatus` e `disconnect`
+- [x] Criar `src/api/copilotAuthRouter.ts` protegendo as rotas com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
+- [x] Criar testes unitários em `src/infrastructure/llm/GitHubDeviceAuthService.test.ts` e `src/controllers/CopilotAuthController.test.ts`
 
 ### Verificação
-- [ ] `npx vitest run src/infrastructure/llm/GitHubDeviceAuthService.test.ts src/controllers/CopilotAuthController.test.ts` aprovado
-- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npx vitest run src/infrastructure/llm/GitHubDeviceAuthService.test.ts src/controllers/CopilotAuthController.test.ts` aprovado (2 arquivos, 20 testes)
+- [x] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
