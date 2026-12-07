@@ -1,129 +1,127 @@
-# TODO — Fase 12: Webhook e Polling para Chat na Plataforma Web
+# TODO — Fase 13: Login GitHub Copilot Nativo (Device Flow + SSE + Catálogo de Modelos)
 
-> Checklist operacional de implementação para acompanhamento contínuo da Fase 12 (Web Chat Webhook & Polling REST).  
+> Checklist operacional de implementação para acompanhamento contínuo da Fase 13 (GitHub Copilot OAuth nativo + SSE + Catálogo de Modelos → **v1.4.0**).  
 > Marque `[x]` conforme cada item for concluído.  
-> Plano de referência: [web-chat-webhook.md](docs/web-chat-webhook.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
-> Fase anterior: [Fase 11 Concluída](docs/release-notes-harness-timeout-mitigation.md)  
+> Plano de referência: [github-copilot-oauth.md](docs/github-copilot-oauth.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
+> Fase anterior: [Fase 12 Concluída](docs/release-notes-web-chat-webhook.md)  
 
 ---
 
-## Tarefa 1 (T1): Contrato `IQueueService`, `WebChatAdapter` e `ChatProviderFactory`
+## Fase 1: Domínio e Persistência Segura
 
-**Branch:** `feature/web-chat-webhook`  
+**Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
-**Status:** Concluída ✅  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Atualizar `src/domain/ports/IQueueService.ts` para aceitar `'google' | 'slack' | 'web'` em `dispatchMessageProcessing`
-- [x] Atualizar assinatura de `source` em `src/infrastructure/queue/BullMQAdapter.ts` (`QStashAdapter.ts` já estava depreciado/vazio)
-- [x] Criar `src/infrastructure/chat/WebChatAdapter.ts` implementando `IChatProvider` com persistência defensiva e deduplicação no `ChatRepository`
-- [x] Criar testes unitários em `src/infrastructure/chat/WebChatAdapter.test.ts`
-- [x] Atualizar `src/infrastructure/chat/ChatProviderFactory.ts` para suportar `source === 'web'` normalizando prefixo `web:`
-- [x] Atualizar testes unitários em `src/infrastructure/chat/ChatProviderFactory.test.ts`
+- [ ] Atualizar `src/domain/LLMConfig.ts` para incluir `'github-copilot'` em `LLMProviderType` e tornar `apiKey?: string` opcional
+- [ ] Criar entidade `src/domain/CopilotAuth.ts` (`workspaceId`, `userId`, `githubAccessToken`, `githubLogin`, `createdAt`, `updatedAt`)
+- [ ] Criar interface `src/domain/ports/ICopilotAuthRepository.ts` (`save`, `findByWorkspaceId`, `deleteByWorkspaceId`, `ensureIndexes`)
+- [ ] Criar `src/repositories/CopilotAuthRepository.ts` persistindo em `copilot_auths` com criptografia `AESEncryptionService` no contexto HKDF `'copilot'`
+- [ ] Criar testes unitários em `src/repositories/CopilotAuthRepository.test.ts`
 
 ### Verificação
-- [x] `npx vitest run src/infrastructure/chat/WebChatAdapter.test.ts src/infrastructure/chat/ChatProviderFactory.test.ts src/infrastructure/queue/BullMQAdapter.test.ts` aprovado (3 arquivos, 14 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npx vitest run src/repositories/CopilotAuthRepository.test.ts` aprovado
+- [ ] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
-## Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
+## Fase 2: Device Flow no Backend + SSE/Status
 
-**Branch:** `feature/web-chat-webhook`  
+**Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
-**Depende de:** T1  
-**Status:** Concluída ✅  
+**Depende de:** Fase 1  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para extrair `workspaceId` direto quando `spaceId` iniciar com `web:`, mantendo guards cross-tenant e `tenant.isActive`
-- [x] Atualizar `src/services/SessionTimeoutSweeper.ts` para reconhecer `threadId` com prefixo `web:` como canal `'web'` e evitar duplicação ao persistir no `ChatRepository`
-- [x] Atualizar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/services/SessionTimeoutSweeper.test.ts`
+- [ ] Criar `src/infrastructure/llm/GitHubDeviceAuthService.ts` com início de Device Flow (`POST https://github.com/login/device/code`), sessão temporária no Redis (`copilot:device:{sessionId}`), polling em background (`authorization_pending`, `slow_down`, `expired_token`, `access_denied`), `EventEmitter` para SSE, isolamento por `workspaceId`, `getConnectionStatus`, `disconnect` e `dispose()`
+- [ ] Criar `src/controllers/CopilotAuthController.ts` com `authorizeWorkspace`, `startDeviceFlow`, `getDeviceStatus`, `streamDeviceEvents` (SSE com heartbeat e encerramento automático em estado terminal), `getConnectionStatus` e `disconnect`
+- [ ] Criar `src/api/copilotAuthRouter.ts` protegendo as rotas com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
+- [ ] Criar testes unitários em `src/infrastructure/llm/GitHubDeviceAuthService.test.ts` e `src/controllers/CopilotAuthController.test.ts`
 
 ### Verificação
-- [x] `npm test -- src/usecases/ProcessAgentResponseUseCase.test.ts src/services/SessionTimeoutSweeper.test.ts` aprovado (2 arquivos, 39 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] `npx vitest run src/infrastructure/llm/GitHubDeviceAuthService.test.ts src/controllers/CopilotAuthController.test.ts` aprovado
+- [ ] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 
-## Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
+## Fase 3: Token Exchange, `CopilotAdapter`, `LLMFactory` e Catálogo de Modelos
 
-**Branch:** `feature/web-chat-webhook`  
+**Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
-**Depende de:** T1, T2  
-**Status:** Concluída ✅  
+**Depende de:** Fase 2  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Criar `src/controllers/WebChatController.ts`:
-  - [x] `sendMessage`: validar JWT/workspaceId, validar `text`, verificar idempotência (`x-idempotency-key`), gerar/reutilizar `threadId` (`web:<uuid>`) e despachar para `IQueueService` retornando `202`
-  - [x] `getMessages`: validar JWT/workspaceId, ler `ChatRepository`, filtrar estritamente `role === 'user' || role === 'assistant'` (ocultando `system`) e suportar `?after=` e `?since=`
-- [x] Criar testes unitários em `src/controllers/WebChatController.test.ts`
+- [ ] Criar `src/infrastructure/llm/CopilotTokenService.ts` (`CopilotNotConnectedError`, `ICopilotTokenProvider`, cache Redis `copilot:token:{workspaceId}` com margem de expiração e troca em `copilot_internal/v2/token`)
+- [ ] Criar `src/infrastructure/llm/CopilotAdapter.ts` implementando `ILLMProvider` (`providerName = 'github-copilot'`) com SDK OpenAI, headers Copilot, tool calls e 1 retry automático em `401`
+- [ ] Atualizar `src/infrastructure/llm/LLMFactory.ts` (`configureCopilotTokenService`, `resetCopilotTokenService`, `case 'github-copilot'`) e `src/usecases/ProcessAgentResponseUseCase.ts`
+- [ ] Criar `src/infrastructure/llm/CopilotModelCatalogService.ts`, `src/controllers/LLMModelsController.ts` e `src/api/llmRouter.ts` (`GET /api/llm/copilot/:workspaceId/models`)
+- [ ] Registrar dependências, routers (`copilotAuthRouter`, `llmRouter`) e `ensureIndexes` em `src/config/container.ts` e `src/app.ts`
+- [ ] Criar testes unitários (`CopilotTokenService.test.ts`, `CopilotAdapter.test.ts`, `LLMFactory.test.ts`, `CopilotModelCatalogService.test.ts`, `LLMModelsController.test.ts`)
 
 ### Verificação
-- [x] `npm test -- src/controllers/WebChatController.test.ts` aprovado (1 arquivo, 15 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] Testes unitários da Fase 3, `npm run build` e `npm run test:unit` aprovados
 
 ---
 
-## Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
+## Fase 4: Testes de Rota/Integração e Auditoria de Segurança
 
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `backend-specialist`  
-**Depende de:** T3  
-**Status:** Concluída ✅  
-
-### Implementação
-- [x] Criar `src/api/webChatRouter.ts` com rotas protegidas por `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
-- [x] Atualizar `src/config/container.ts` passando `chatRepository` ao `ChatProviderFactory` e exportando `webChatController`
-- [x] Montar `webChatRouter` sob `/api` em `src/app.ts`
-
-### Verificação
-- [x] `npm run build` compila com 0 erros TypeScript strict
-- [x] `npm run test:unit` aprovado sem regressões (86 arquivos, 747 testes)
-
----
-
-## Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança
-
-**Branch:** `feature/web-chat-webhook`  
+**Branch:** `feature/github-copilot-oauth`  
 **Responsáveis:** `test-engineer` + `security-auditor`  
-**Depende de:** T4  
-**Status:** Concluída ✅  
+**Depende de:** Fase 3  
+**Status:** Pendente ⏳  
 
 ### Implementação & Auditoria
-- [x] Criar `src/api/webChatRouter.test.ts` cobrindo autenticação (`401`), isolamento multi-tenant (`403`), envio (`202`), polling (`200`, filtros `after`/`since`, omissão de `system`) e fluxo E2E simulado
-- [x] Executar auditoria de segurança e validação estática (`security_scan.py` e `lint_runner.py`)
+- [ ] Criar `src/api/copilotAuthRouter.test.ts` (401, 403 cross-tenant, 201 device, 200/404 status, SSE streaming e fechamento em `authorized`, 200 delete)
+- [ ] Criar `src/api/llmRouter.test.ts` (401, 403 cross-tenant, 200 lista de modelos, 412 não conectado, 502 erro upstream)
+- [ ] Auditar isolamento multi-tenant, criptografia AES-256-GCM HKDF `'copilot'` e ausência de vazamento de tokens em logs/SSE/respostas HTTP
+- [ ] Executar `python .agents/skills/vulnerability-scanner/scripts/security_scan.py .` e `python .agents/skills/lint-and-validate/scripts/lint_runner.py .`
 
 ### Verificação
-- [x] `npm run test:unit` aprovado (87 arquivos, 754 testes)
-- [x] `security_scan.py` sem achados nos novos arquivos do Web Chat (`code_patterns` limpo) e `lint_runner.py` revisado (falhas pré-existentes apenas em mocks antigos fora do escopo)
+- [ ] `npm run test:unit` e `npm run build` aprovados sem regressões
 
 ---
 
-## Tarefa 6 (T6): Documentação de API, Release Notes e Fechamento
+## Fase 5: Subversionamento (`v1.4.0`) e Documentação
 
-**Branch:** `feature/web-chat-webhook`  
+**Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `documentation-writer`  
-**Depende de:** T5  
-**Status:** Concluída ✅  
+**Depende de:** Fase 4  
+**Status:** Pendente ⏳  
 
 ### Implementação
-- [x] Atualizar `docs/api.md` com contratos de `POST /api/web-chat/messages` e `GET /api/web-chat/:workspaceId/threads/:threadId/messages`
-- [x] Criar release notes técnico em `docs/release-notes-web-chat-webhook.md`
-- [x] Atualizar `docs/web-chat-webhook.md` marcando Phase X como concluída
-- [x] Executar validação final (`npm run build` e `npm run test:unit`)
+- [ ] Atualizar versão para `1.4.0` em `package.json` e `package-lock.json` e validar `src/config/version.test.ts`
+- [ ] Atualizar `.env.example` com `github-copilot` e `GITHUB_COPILOT_CLIENT_ID`
+- [ ] Atualizar `features.md`, `architecture.md` e `docs/api.md` com os novos provedores, fluxo Device Flow + SSE e contratos HTTP
+- [ ] Criar release notes em `docs/release-notes-github-copilot-oauth.md`
+- [ ] Marcar `TODO.md` e `docs/github-copilot-oauth.md` como concluídos e rodar validação final (`npm run build`, `npm run test:unit`)
 
 ---
 
-## Definition of Done (Fase 12)
+## Definition of Done (Fase 13 — v1.4.0)
 
-- [x] Plataforma web envia mensagens autenticadas via JWT (`202 Accepted`) e consulta respostas via Polling REST (`200 OK`)
-- [x] Isolamento multi-tenant garantido (`401`/`403`) e mensagens `system` nunca expostas ao frontend
-- [x] Suíte unitária e build TypeScript strict 100% aprovados
-- [x] Release notes publicado em `docs/release-notes-web-chat-webhook.md`
+- [ ] Frontend inicia autorização GitHub Copilot via Device Flow (`POST /api/auth/copilot/:workspaceId/device`) e recebe confirmação em tempo real via SSE (`GET .../events`)
+- [ ] `githubAccessToken` armazenado criptografado com AES-256-GCM (contexto HKDF `'copilot'`) e bearer token do Copilot cacheado no Redis com renovação automática
+- [ ] Endpoint `GET /api/llm/copilot/:workspaceId/models` lista modelos disponíveis na conta Copilot autenticada
+- [ ] `CopilotAdapter` integrado à `LLMFactory` e `ProcessAgentResponseUseCase` para workspaces com `provider: 'github-copilot'`
+- [ ] Versão elevada para `1.4.0`, documentações (`features.md`, `architecture.md`, `docs/api.md`, `docs/release-notes-github-copilot-oauth.md`) atualizadas e suíte unitária + build 100% aprovados
 
 ---
 
 ## Histórico de Fases Anteriores Concluídas
+
+<details>
+<summary><b>Fase 12: Webhook e Polling para Chat na Plataforma Web — Concluída ✅</b></summary>
+
+- [x] Tarefa 1 (T1): Contrato `IQueueService`, `WebChatAdapter` e `ChatProviderFactory`
+- [x] Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
+- [x] Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
+- [x] Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
+- [x] Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança (`87` arquivos, `754` testes aprovados)
+- [x] Tarefa 6 (T6): Documentação de API, `architecture.md`, `features.md` e Release Notes
+- [x] Documento consolidado: [docs/release-notes-web-chat-webhook.md](docs/release-notes-web-chat-webhook.md)
+</details>
 
 <details>
 <summary><b>Fase 11: Resiliência contra Timeouts, Anti-Loop Semântico e Síntese Graciosa no AgentHarness — Concluída ✅</b></summary>
