@@ -38,7 +38,7 @@ export class LLMFactory {
                 return new GeminiAdapter(config.apiKey ?? '', config.model || 'gemini-2.0-flash');
             case 'github-copilot': {
                 const tokenService = options?.copilotTokenService ?? LLMFactory.copilotTokenService;
-                const workspaceId = options?.workspaceId ?? config.apiKey;
+                const workspaceId = options?.workspaceId;
 
                 if (!tokenService) {
                     throw new Error('CopilotTokenService não configurado para o provedor github-copilot.');

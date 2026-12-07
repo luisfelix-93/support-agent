@@ -59,8 +59,8 @@ describe('LLMFactory', () => {
         };
 
         const provider = LLMFactory.create(
-            { provider: 'github-copilot', apiKey: 'ws-fallback' },
-            { copilotTokenService: overrideTokenService }
+            { provider: 'github-copilot' },
+            { workspaceId: 'ws-override', copilotTokenService: overrideTokenService }
         );
 
         expect(provider).toBeInstanceOf(CopilotAdapter);
@@ -73,10 +73,13 @@ describe('LLMFactory', () => {
         ).toThrow(/CopilotTokenService/i);
     });
 
-    it('deve lançar erro claro quando workspaceId não for fornecido para github-copilot', () => {
+    it('deve lançar erro claro quando workspaceId não for fornecido para github-copilot, mesmo com apiKey preenchido', () => {
         LLMFactory.configureCopilotTokenService(mockTokenService);
 
         expect(() => LLMFactory.create({ provider: 'github-copilot' })).toThrow(/workspaceId/i);
+        expect(() =>
+            LLMFactory.create({ provider: 'github-copilot', apiKey: 'ws-fallback' })
+        ).toThrow(/workspaceId/i);
     });
 
     it('deve lançar erro para provedor não suportado', () => {

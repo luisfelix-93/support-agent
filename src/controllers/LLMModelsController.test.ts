@@ -121,7 +121,7 @@ describe('LLMModelsController', () => {
 
         expect(res.status).toHaveBeenCalledWith(502);
         expect(res.json).toHaveBeenCalledWith({
-            error: 'GitHub Copilot models request failed with HTTP 503.',
+            error: 'Failed to retrieve GitHub Copilot models.',
         });
     });
 });

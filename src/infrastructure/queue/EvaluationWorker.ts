@@ -112,7 +112,9 @@ export class EvaluationWorker {
                             }
 
                             // 2. Cria provedor LLM a partir da configuração do tenant
-                            const llmProvider = LLMFactory.create(tenant.llmConfig);
+                            const llmProvider = tenant.llmConfig.provider === 'github-copilot'
+                                ? LLMFactory.create(tenant.llmConfig, { workspaceId: tenant.workspaceId })
+                                : LLMFactory.create(tenant.llmConfig);
 
                             // 3. Monta prompt de auto-avaliação
                             const promptText = SelfEvaluationPrompt.build({

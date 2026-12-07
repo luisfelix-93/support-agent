@@ -66,8 +66,8 @@ app.get('/api/health/ready', async (_req, res) => {
 app.get('/metrics', metricsHandler);
 
 // ─── Rate Limiting ───────────────────────────────────
-// Limite estrito para autenticação e onboarding
-app.use('/api/auth', authRateLimiter);
+// Limite estrito para login e onboarding
+app.use('/api/auth/login', authRateLimiter);
 app.use('/api/onboarding', authRateLimiter);
 
 // Limite geral para todas as outras rotas da API

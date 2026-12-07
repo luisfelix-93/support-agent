@@ -65,7 +65,7 @@ describe('CopilotModelCatalogService', () => {
         expect(tokenServiceMock.getCopilotToken).toHaveBeenCalledWith('ws-1');
         expect(fetchMock).toHaveBeenCalledWith(
             'https://api.individual.githubcopilot.com/models',
-            {
+            expect.objectContaining({
                 method: 'GET',
                 headers: {
                     Authorization: 'Bearer copilot-token-xyz',
@@ -74,7 +74,8 @@ describe('CopilotModelCatalogService', () => {
                     'Editor-Version': 'vscode/1.96.0',
                     'Editor-Plugin-Version': 'copilot-chat/0.24.0',
                 },
-            }
+                signal: expect.any(AbortSignal),
+            })
         );
 
         expect(models).toEqual([

@@ -10,6 +10,7 @@ const CACHE_EXPIRY_BUFFER_SECONDS = 60;
 const REDIS_TTL_BUFFER_SECONDS = 120;
 const MIN_REDIS_TTL_SECONDS = 30;
 const DEFAULT_TOKEN_LIFETIME_SECONDS = 1800;
+const COPILOT_TOKEN_TIMEOUT_MS = 15_000;
 
 export class CopilotNotConnectedError extends Error {
     constructor(message = 'GitHub Copilot is not connected for this workspace.') {
@@ -71,6 +72,7 @@ export class CopilotTokenService implements ICopilotTokenProvider {
                 'Editor-Plugin-Version': COPILOT_PLUGIN_VERSION,
                 'User-Agent': COPILOT_USER_AGENT,
             },
+            signal: AbortSignal.timeout(COPILOT_TOKEN_TIMEOUT_MS),
         });
 
         if (!response.ok) {
@@ -98,10 +100,7 @@ export class CopilotTokenService implements ICopilotTokenProvider {
             typeof data.expires_at === 'number' && Number.isFinite(data.expires_at)
                 ? data.expires_at
                 : currentSeconds + DEFAULT_TOKEN_LIFETIME_SECONDS;
-        const apiEndpoint =
-            typeof data.endpoints?.api === 'string' && data.endpoints.api.trim() !== ''
-                ? data.endpoints.api.trim()
-                : DEFAULT_COPILOT_API_ENDPOINT;
+        const apiEndpoint = this.resolveApiEndpoint(data.endpoints?.api);
 
         const tokenInfo: CopilotTokenInfo = {
             token: data.token,
@@ -137,7 +136,7 @@ export class CopilotTokenService implements ICopilotTokenProvider {
             ) {
                 return {
                     token: parsed.token,
-                    apiEndpoint: parsed.apiEndpoint,
+                    apiEndpoint: this.resolveApiEndpoint(parsed.apiEndpoint),
                     expiresAt: parsed.expiresAt,
                 };
             }
@@ -145,5 +144,31 @@ export class CopilotTokenService implements ICopilotTokenProvider {
         } catch {
             return null;
         }
+    }
+
+    private resolveApiEndpoint(rawEndpoint?: unknown): string {
+        if (typeof rawEndpoint !== 'string' || rawEndpoint.trim() === '') {
+            return DEFAULT_COPILOT_API_ENDPOINT;
+        }
+
+        try {
+            const parsed = new URL(rawEndpoint.trim());
+            const hostname = parsed.hostname.toLowerCase();
+            const isValidHost =
+                hostname === 'api.githubcopilot.com' || hostname.endsWith('.githubcopilot.com');
+            if (
+                parsed.protocol === 'https:' &&
+                !parsed.username &&
+                !parsed.password &&
+                !parsed.port &&
+                isValidHost
+            ) {
+                return parsed.origin;
+            }
+        } catch {
+            // URL inválida: usa endpoint padrão seguro
+        }
+
+        return DEFAULT_COPILOT_API_ENDPOINT;
     }
 }

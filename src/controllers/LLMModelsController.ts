@@ -37,10 +37,7 @@ export class LLMModelsController {
 
             log.error({ err: error, workspaceId }, 'Erro ao listar modelos do GitHub Copilot.');
             return res.status(502).json({
-                error:
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to fetch GitHub Copilot models.',
+                error: 'Failed to retrieve GitHub Copilot models.',
             });
         }
     }

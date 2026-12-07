@@ -1,5 +1,7 @@
 import type { ICopilotTokenProvider } from './CopilotTokenService.js';
 
+const COPILOT_MODELS_TIMEOUT_MS = 15_000;
+
 export type CopilotModelSummary = {
     id: string;
     name: string;
@@ -48,6 +50,7 @@ export class CopilotModelCatalogService {
                 'Editor-Version': 'vscode/1.96.0',
                 'Editor-Plugin-Version': 'copilot-chat/0.24.0',
             },
+            signal: AbortSignal.timeout(COPILOT_MODELS_TIMEOUT_MS),
         });
 
         if (!response.ok) {

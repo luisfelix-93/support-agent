@@ -12,6 +12,7 @@ const GITHUB_OAUTH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_USER_URL = 'https://api.github.com/user';
 const DEFAULT_GITHUB_CLIENT_ID = 'Iv1.b507a08c87ecfe98';
 const TERMINAL_SESSION_TTL_SECONDS = 300;
+const GITHUB_REQUEST_TIMEOUT_MS = 15_000;
 
 export type DeviceSessionStatus = 'pending' | 'authorized' | 'expired' | 'error';
 
@@ -94,6 +95,7 @@ export class GitHubDeviceAuthService {
                 client_id: this.clientId,
                 scope: 'read:user',
             }),
+            signal: AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS),
         });
 
         let data: GitHubDeviceCodeResponse;
@@ -273,6 +275,7 @@ export class GitHubDeviceAuthService {
                     device_code: session.deviceCode,
                     grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
                 }),
+                signal: AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS),
             });
 
             if (!response.ok) {
@@ -398,6 +401,7 @@ export class GitHubDeviceAuthService {
                     Accept: 'application/vnd.github+json',
                     'User-Agent': 'support-agent',
                 },
+                signal: AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS),
             });
 
             if (!response.ok) {

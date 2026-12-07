@@ -104,6 +104,9 @@ export class CopilotAuthController {
                 res.off?.('close', cleanup);
             };
 
+            req.on?.('close', cleanup);
+            res.on?.('close', cleanup);
+
             unsubscribe = this.deviceAuthService.subscribeSession(sessionId, (state) => {
                 if (closed) {
                     return;
@@ -115,15 +118,29 @@ export class CopilotAuthController {
                 }
             });
 
+            // Revalida o status após assinar para evitar corrida TOCTOU caso finalize entre getSessionStatus e subscribeSession
+            const latestState = await this.deviceAuthService.getSessionStatus(sessionId, workspaceId);
+            if (closed) {
+                return;
+            }
+            if (!latestState) {
+                cleanup();
+                res.end();
+                return;
+            }
+            if (latestState.status !== 'pending') {
+                res.write(`event: status\ndata: ${JSON.stringify(latestState)}\n\n`);
+                cleanup();
+                res.end();
+                return;
+            }
+
             heartbeatTimer = setInterval(() => {
                 if (!closed) {
                     res.write(': ping\n\n');
                 }
             }, HEARTBEAT_INTERVAL_MS);
             heartbeatTimer.unref?.();
-
-            req.on?.('close', cleanup);
-            res.on?.('close', cleanup);
         } catch (error) {
             log.error({ err: error, workspaceId, sessionId }, 'Erro ao iniciar stream SSE do GitHub Copilot.');
             if (!res.headersSent) {

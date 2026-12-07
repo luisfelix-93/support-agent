@@ -70,16 +70,16 @@
 **Branch:** `feature/github-copilot-oauth`  
 **Responsáveis:** `test-engineer` + `security-auditor`  
 **Depende de:** Fase 3  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação & Auditoria
-- [ ] Criar `src/api/copilotAuthRouter.test.ts` (401, 403 cross-tenant, 201 device, 200/404 status, SSE streaming e fechamento em `authorized`, 200 delete)
-- [ ] Criar `src/api/llmRouter.test.ts` (401, 403 cross-tenant, 200 lista de modelos, 412 não conectado, 502 erro upstream)
-- [ ] Auditar isolamento multi-tenant, criptografia AES-256-GCM HKDF `'copilot'` e ausência de vazamento de tokens em logs/SSE/respostas HTTP
-- [ ] Executar `python .agents/skills/vulnerability-scanner/scripts/security_scan.py .` e `python .agents/skills/lint-and-validate/scripts/lint_runner.py .`
+- [x] Criar `src/api/copilotAuthRouter.test.ts` (401, 403 cross-tenant e RBAC `Role.VIEWER`, 201 device, 200/404 status, SSE streaming e fechamento em `authorized`, 200 delete)
+- [x] Criar `src/api/llmRouter.test.ts` (401, 403 cross-tenant, 200 lista de modelos, 412 não conectado, 502 erro upstream)
+- [x] Auditar isolamento multi-tenant, criptografia AES-256-GCM HKDF `'copilot'` e ausência de vazamento de tokens em logs/SSE/respostas HTTP, corrigindo achados High/Medium/Low (`workspaceId` obrigatório em `LLMFactory` e propagado nos workers `EvaluationWorker` e `MemoryPromotionWorker`, `requireRole(Role.ADMIN)` nas rotas mutantes, `authRateLimiter` isolado em `/api/auth/login`, correção TOCTOU no SSE, timeout `AbortSignal` e validação de `apiEndpoint`)
+- [x] Executar `python .agents/skills/vulnerability-scanner/scripts/security_scan.py .` e `python .agents/skills/lint-and-validate/scripts/lint_runner.py .`
 
 ### Verificação
-- [ ] `npm run test:unit` e `npm run build` aprovados sem regressões
+- [x] `npm run test:unit` (97 arquivos, 829 testes) e `npm run build` aprovados sem regressões
 
 ---
 

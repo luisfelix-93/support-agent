@@ -3,7 +3,9 @@ import type { CopilotAuthController } from '../controllers/CopilotAuthController
 import { authMiddleware } from './middlewares/authMiddleware.js';
 import { tenantRateLimiter } from './middlewares/rateLimiter.js';
 import { tenantGuard } from './middlewares/tenantGuard.js';
+import { requireRole } from './middlewares/requireRole.js';
 import { auditLogger } from './middlewares/auditLogger.js';
+import { Role } from '../domain/Role.js';
 
 export function createCopilotAuthRouter(controller: CopilotAuthController): Router {
     const router = Router();
@@ -13,6 +15,7 @@ export function createCopilotAuthRouter(controller: CopilotAuthController): Rout
         authMiddleware,
         tenantRateLimiter,
         tenantGuard('workspaceId'),
+        requireRole(Role.ADMIN),
         auditLogger('copilot-device-start'),
         (req, res) => {
             void controller.startDeviceFlow(req, res);
@@ -57,6 +60,7 @@ export function createCopilotAuthRouter(controller: CopilotAuthController): Rout
         authMiddleware,
         tenantRateLimiter,
         tenantGuard('workspaceId'),
+        requireRole(Role.ADMIN),
         auditLogger('copilot-disconnect'),
         (req, res) => {
             void controller.disconnect(req, res);

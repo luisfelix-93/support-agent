@@ -96,7 +96,7 @@ describe('CopilotTokenService', () => {
         });
         expect(fetchMock).toHaveBeenCalledWith(
             'https://api.github.com/copilot_internal/v2/token',
-            {
+            expect.objectContaining({
                 method: 'GET',
                 headers: {
                     Authorization: 'token ghu_valid_access_token',
@@ -105,7 +105,8 @@ describe('CopilotTokenService', () => {
                     'Editor-Plugin-Version': 'copilot-chat/0.24.0',
                     'User-Agent': 'GitHubCopilotChat/0.24.0',
                 },
-            }
+                signal: expect.any(AbortSignal),
+            })
         );
 
         const stored = redisStore.get('copilot:token:ws-1');
@@ -225,5 +226,39 @@ describe('CopilotTokenService', () => {
 
         expect(redisMock.del).toHaveBeenCalledWith('copilot:token:ws-1');
         expect(redisStore.has('copilot:token:ws-1')).toBe(false);
+    });
+
+    it('deve validar apiEndpoint e usar fallback seguro quando host ou protocolo não for githubcopilot.com HTTPS', async () => {
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        vi.mocked(repoMock.findByWorkspaceId).mockResolvedValue(
+            new CopilotAuth({
+                workspaceId: 'ws-1',
+                githubAccessToken: 'ghu_123',
+            })
+        );
+
+        const untrustedEndpoints = [
+            'http://api.githubcopilot.com',
+            'https://evil.com/steal',
+            'https://evilgithubcopilot.com',
+            'https://api.githubcopilot.com.evil.com',
+            'not-a-url',
+        ];
+
+        for (const badEndpoint of untrustedEndpoints) {
+            redisStore.clear();
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    token: 'tok-safe',
+                    expires_at: nowSeconds + 1800,
+                    endpoints: { api: badEndpoint },
+                }),
+            });
+
+            const result = await service.getCopilotToken('ws-1');
+            expect(result.apiEndpoint).toBe('https://api.githubcopilot.com');
+        }
     });
 });

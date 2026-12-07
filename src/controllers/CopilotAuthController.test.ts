@@ -282,6 +282,44 @@ describe('CopilotAuthController', () => {
             await vi.advanceTimersByTimeAsync(30_000);
             expect(res.write).toHaveBeenCalledTimes(writeCountAfterClose);
         });
+
+        it('deve emitir estado terminal e encerrar stream se a sessão finalizar entre getSessionStatus e subscribeSession (TOCTOU)', async () => {
+            const initialState: PublicDeviceSessionState = {
+                sessionId: 'sess-toctou',
+                status: 'pending',
+                userCode: 'TOCT-4444',
+                verificationUri: 'https://github.com/login/device',
+                expiresAt: '2026-12-07T18:15:00.000Z',
+            };
+            const authorizedState: PublicDeviceSessionState = {
+                ...initialState,
+                status: 'authorized',
+                githubLogin: 'octocat-fast',
+            };
+            const unsubscribeMock = vi.fn();
+
+            deviceAuthServiceMock.getSessionStatus
+                .mockResolvedValueOnce(initialState)
+                .mockResolvedValueOnce(authorizedState);
+            deviceAuthServiceMock.subscribeSession.mockReturnValue(unsubscribeMock);
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1', sessionId: 'sess-toctou' } });
+            const res = createMockRes();
+
+            await controller.streamDeviceEvents(req, res);
+
+            expect(deviceAuthServiceMock.getSessionStatus).toHaveBeenCalledTimes(2);
+            expect(res.write).toHaveBeenNthCalledWith(
+                1,
+                `event: status\ndata: ${JSON.stringify(initialState)}\n\n`
+            );
+            expect(res.write).toHaveBeenNthCalledWith(
+                2,
+                `event: status\ndata: ${JSON.stringify(authorizedState)}\n\n`
+            );
+            expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+            expect(res.end).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('getConnectionStatus e disconnect', () => {

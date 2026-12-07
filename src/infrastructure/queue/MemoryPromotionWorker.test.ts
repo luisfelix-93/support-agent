@@ -7,6 +7,8 @@ import type { IMemoryExtractor } from '../../domain/ports/IMemoryExtractor.js';
 import type { IEmbeddingProvider } from '../../domain/ports/IEmbeddingProvider.js';
 import { Tenant } from '../../domain/Tenant.js';
 import type { Memory } from '../../domain/Memory.js';
+import { LLMFactory } from '../llm/LLMFactory.js';
+import type { ILLMProvider } from '../../domain/ports/ILLMProvider.js';
 
 const mockWorkerOn = vi.fn();
 vi.mock('bullmq', () => {
@@ -211,6 +213,61 @@ describe('MemoryPromotionWorker', () => {
 
         expect(mockMemoryExtractor.extract).not.toHaveBeenCalled();
         expect(mockMemoryRepository.saveBatch).not.toHaveBeenCalled();
+    });
+
+    it('deve repassar workspaceId para LLMFactory.create quando provider for github-copilot', async () => {
+        const mockRedisConnection = { host: 'localhost', port: 6379 };
+        const worker = new MemoryPromotionWorker(
+            mockRedisConnection,
+            mockTenantRepository,
+            mockMemoryExtractor,
+            mockMemoryRepository
+        );
+
+        const copilotTenant = new Tenant(
+            'ws-copilot',
+            { provider: 'github-copilot', model: 'gpt-4o' },
+            { url: 'http://localhost:3000', apiKey: 'mcp-key' },
+            true
+        );
+
+        vi.mocked(mockTenantRepository.findByWorkspaceId).mockResolvedValue(copilotTenant);
+        vi.mocked(mockMemoryExtractor.extract).mockResolvedValue([]);
+
+        const mockLlmProvider = {
+            providerName: 'github-copilot',
+            modelName: 'gpt-4o',
+            generateResponse: vi.fn(),
+        } as unknown as ILLMProvider;
+        const createSpy = vi.spyOn(LLMFactory, 'create').mockReturnValue(mockLlmProvider);
+
+        try {
+            worker.start();
+
+            const processor = vi.mocked(Worker).mock.calls[0][1] as any;
+            await processor({
+                id: 'job-copilot',
+                data: {
+                    tenantId: 'tenant-1',
+                    workspaceId: 'ws-copilot',
+                    threadId: 'thread-1',
+                    messages: [{ role: 'user' as const, content: 'Olá' }],
+                },
+            });
+
+            expect(createSpy).toHaveBeenCalledWith(
+                copilotTenant.llmConfig,
+                { workspaceId: 'ws-copilot' }
+            );
+            expect(mockMemoryExtractor.extract).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    workspaceId: 'ws-copilot',
+                    llmProvider: mockLlmProvider,
+                })
+            );
+        } finally {
+            createSpy.mockRestore();
+        }
     });
 
     it('deve parar o worker ao chamar stop()', async () => {
