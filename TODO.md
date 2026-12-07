@@ -11,19 +11,19 @@
 
 **Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Atualizar `src/domain/ports/IQueueService.ts` para aceitar `'google' | 'slack' | 'web'` em `dispatchMessageProcessing`
-- [ ] Atualizar assinatura de `source` em `src/infrastructure/queue/BullMQAdapter.ts` e `src/infrastructure/queue/QStashAdapter.ts`
-- [ ] Criar `src/infrastructure/chat/WebChatAdapter.ts` implementando `IChatProvider` com persistência defensiva e deduplicação no `ChatRepository`
-- [ ] Criar testes unitários em `src/infrastructure/chat/WebChatAdapter.test.ts`
-- [ ] Atualizar `src/infrastructure/chat/ChatProviderFactory.ts` para suportar `source === 'web'` normalizando prefixo `web:`
-- [ ] Atualizar testes unitários em `src/infrastructure/chat/ChatProviderFactory.test.ts`
+- [x] Atualizar `src/domain/ports/IQueueService.ts` para aceitar `'google' | 'slack' | 'web'` em `dispatchMessageProcessing`
+- [x] Atualizar assinatura de `source` em `src/infrastructure/queue/BullMQAdapter.ts` (`QStashAdapter.ts` já estava depreciado/vazio)
+- [x] Criar `src/infrastructure/chat/WebChatAdapter.ts` implementando `IChatProvider` com persistência defensiva e deduplicação no `ChatRepository`
+- [x] Criar testes unitários em `src/infrastructure/chat/WebChatAdapter.test.ts`
+- [x] Atualizar `src/infrastructure/chat/ChatProviderFactory.ts` para suportar `source === 'web'` normalizando prefixo `web:`
+- [x] Atualizar testes unitários em `src/infrastructure/chat/ChatProviderFactory.test.ts`
 
 ### Verificação
-- [ ] `npx vitest run src/infrastructure/chat/WebChatAdapter.test.ts src/infrastructure/chat/ChatProviderFactory.test.ts src/infrastructure/queue/BullMQAdapter.test.ts` aprovado
-- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npx vitest run src/infrastructure/chat/WebChatAdapter.test.ts src/infrastructure/chat/ChatProviderFactory.test.ts src/infrastructure/queue/BullMQAdapter.test.ts` aprovado (3 arquivos, 14 testes)
+- [x] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 

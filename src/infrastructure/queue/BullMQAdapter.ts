@@ -62,7 +62,7 @@ export class BullMQAdapter implements IQueueService {
         workspaceId: string,
         threadId: string,
         content: string,
-        source: 'google' | 'slack'
+        source: 'google' | 'slack' | 'web'
     ): Promise<void> {
         log.info({ workspaceId, threadId, source }, 'Enfileirando mensagem para processamento.');
         try {
