@@ -104,22 +104,22 @@
 **Branch:** `feature/web-chat-webhook`  
 **Responsável:** `documentation-writer`  
 **Depende de:** T5  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Atualizar `docs/api.md` com contratos de `POST /api/web-chat/messages` e `GET /api/web-chat/:workspaceId/threads/:threadId/messages`
-- [ ] Criar release notes técnico em `docs/release-notes-web-chat-webhook.md`
-- [ ] Atualizar `docs/web-chat-webhook.md` marcando Phase X como concluída
-- [ ] Executar validação final (`npm run build` e `npm run test:unit`)
+- [x] Atualizar `docs/api.md` com contratos de `POST /api/web-chat/messages` e `GET /api/web-chat/:workspaceId/threads/:threadId/messages`
+- [x] Criar release notes técnico em `docs/release-notes-web-chat-webhook.md`
+- [x] Atualizar `docs/web-chat-webhook.md` marcando Phase X como concluída
+- [x] Executar validação final (`npm run build` e `npm run test:unit`)
 
 ---
 
 ## Definition of Done (Fase 12)
 
-- [ ] Plataforma web envia mensagens autenticadas via JWT (`202 Accepted`) e consulta respostas via Polling REST (`200 OK`)
-- [ ] Isolamento multi-tenant garantido (`401`/`403`) e mensagens `system` nunca expostas ao frontend
-- [ ] Suíte unitária e build TypeScript strict 100% aprovados
-- [ ] Release notes publicado em `docs/release-notes-web-chat-webhook.md`
+- [x] Plataforma web envia mensagens autenticadas via JWT (`202 Accepted`) e consulta respostas via Polling REST (`200 OK`)
+- [x] Isolamento multi-tenant garantido (`401`/`403`) e mensagens `system` nunca expostas ao frontend
+- [x] Suíte unitária e build TypeScript strict 100% aprovados
+- [x] Release notes publicado em `docs/release-notes-web-chat-webhook.md`
 
 ---
 
