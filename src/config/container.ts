@@ -23,6 +23,13 @@ import { MongoMemoryRepository } from '../repositories/MongoMemoryRepository.js'
 import { AgentRunRepository } from '../repositories/AgentRunRepository.js';
 import { EvaluationRepository } from '../repositories/EvaluationRepository.js';
 import { MongoSessionRepository } from '../repositories/MongoSessionRepository.js';
+import { CopilotAuthRepository } from '../repositories/CopilotAuthRepository.js';
+import { GitHubDeviceAuthService } from '../infrastructure/llm/GitHubDeviceAuthService.js';
+import { CopilotTokenService } from '../infrastructure/llm/CopilotTokenService.js';
+import { CopilotModelCatalogService } from '../infrastructure/llm/CopilotModelCatalogService.js';
+import { LLMFactory } from '../infrastructure/llm/LLMFactory.js';
+import { CopilotAuthController } from '../controllers/CopilotAuthController.js';
+import { LLMModelsController } from '../controllers/LLMModelsController.js';
 import { RegisterUserUseCase } from '../usecases/RegisterUserUseCase.js';
 import { LoginUserUseCase } from '../usecases/LoginUserUseCase.js';
 import { RegisterTenantUseCase } from '../usecases/RegisterTenantUseCase.js';
@@ -95,6 +102,15 @@ export const chatConfigRepository = new ChatConfigRepository(encryptionService);
 export const memoryRepository = new MongoMemoryRepository();
 export const agentRunRepository = new AgentRunRepository();
 export const evaluationRepository = new EvaluationRepository();
+export const copilotAuthRepository = new CopilotAuthRepository(encryptionService.withContext('copilot'));
+copilotAuthRepository.ensureIndexes().catch((err) => {
+    logger.warn({ err }, 'Falha na criação de índices de copilot_auths.');
+});
+
+export const gitHubDeviceAuthService = new GitHubDeviceAuthService(redisConnection, copilotAuthRepository);
+export const copilotTokenService = new CopilotTokenService(redisConnection, copilotAuthRepository);
+LLMFactory.configureCopilotTokenService(copilotTokenService);
+export const copilotModelCatalogService = new CopilotModelCatalogService(copilotTokenService);
 
 // ─── Infrastructure Adapters & Factories ─────────────
 const queueAdapter = new BullMQAdapter(redisConnection);
@@ -254,3 +270,5 @@ export const slackWebhookController = new SlackWebhookController(
     chatConfigRepository,
     idempotencyGuard
 );
+export const copilotAuthController = new CopilotAuthController(gitHubDeviceAuthService);
+export const llmModelsController = new LLMModelsController(copilotModelCatalogService);

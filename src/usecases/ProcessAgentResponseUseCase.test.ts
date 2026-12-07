@@ -110,8 +110,32 @@ describe('ProcessAgentResponseUseCase', () => {
 
         await useCase.execute('spaces/AAAA1111', 'thread-1', 'Olá!', chatProvider);
 
+        expect(LLMFactory.create).toHaveBeenCalledWith(fakeTenant.llmConfig);
         expect(chatProvider.sendMessage).toHaveBeenCalledWith('thread-1', 'Olá! Como posso ajudar?');
         expect(chatRepo.save).toHaveBeenCalledOnce();
+    });
+
+    it('deve repassar workspaceId ao LLMFactory.create quando provider for github-copilot', async () => {
+        const copilotTenant = new Tenant(
+            'workspace-abc',
+            { provider: 'github-copilot', model: 'gpt-4o' },
+            { url: 'https://mcp.example.com', apiKey: 'mcp-key' },
+            true
+        );
+        tenantRepo = makeTenantRepo({ findByWorkspaceId: vi.fn().mockResolvedValue(copilotTenant) });
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+
+        const mockLlmProvider = {
+            generateResponse: vi.fn().mockResolvedValue({ type: 'text', content: 'Resposta Copilot' }),
+        };
+        vi.mocked(LLMFactory.create).mockReturnValue(mockLlmProvider as any);
+
+        await useCase.execute('spaces/AAAA1111', 'thread-1', 'Olá!', chatProvider);
+
+        expect(LLMFactory.create).toHaveBeenCalledWith(copilotTenant.llmConfig, {
+            workspaceId: 'workspace-abc',
+        });
+        expect(chatProvider.sendMessage).toHaveBeenCalledWith('thread-1', 'Resposta Copilot');
     });
 
     it('deve processar fluxo com tool_call: executa ferramenta e gera resposta final', async () => {

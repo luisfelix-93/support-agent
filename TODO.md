@@ -50,18 +50,18 @@
 **Branch:** `feature/github-copilot-oauth`  
 **Responsável:** `backend-specialist`  
 **Depende de:** Fase 2  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Criar `src/infrastructure/llm/CopilotTokenService.ts` (`CopilotNotConnectedError`, `ICopilotTokenProvider`, cache Redis `copilot:token:{workspaceId}` com margem de expiração e troca em `copilot_internal/v2/token`)
-- [ ] Criar `src/infrastructure/llm/CopilotAdapter.ts` implementando `ILLMProvider` (`providerName = 'github-copilot'`) com SDK OpenAI, headers Copilot, tool calls e 1 retry automático em `401`
-- [ ] Atualizar `src/infrastructure/llm/LLMFactory.ts` (`configureCopilotTokenService`, `resetCopilotTokenService`, `case 'github-copilot'`) e `src/usecases/ProcessAgentResponseUseCase.ts`
-- [ ] Criar `src/infrastructure/llm/CopilotModelCatalogService.ts`, `src/controllers/LLMModelsController.ts` e `src/api/llmRouter.ts` (`GET /api/llm/copilot/:workspaceId/models`)
-- [ ] Registrar dependências, routers (`copilotAuthRouter`, `llmRouter`) e `ensureIndexes` em `src/config/container.ts` e `src/app.ts`
-- [ ] Criar testes unitários (`CopilotTokenService.test.ts`, `CopilotAdapter.test.ts`, `LLMFactory.test.ts`, `CopilotModelCatalogService.test.ts`, `LLMModelsController.test.ts`)
+- [x] Criar `src/infrastructure/llm/CopilotTokenService.ts` (`CopilotNotConnectedError`, `ICopilotTokenProvider`, cache Redis `copilot:token:{workspaceId}` com margem de expiração e troca em `copilot_internal/v2/token`)
+- [x] Criar `src/infrastructure/llm/CopilotAdapter.ts` implementando `ILLMProvider` (`providerName = 'github-copilot'`) com SDK OpenAI, headers Copilot, tool calls e 1 retry automático em `401`
+- [x] Atualizar `src/infrastructure/llm/LLMFactory.ts` (`configureCopilotTokenService`, `resetCopilotTokenService`, `case 'github-copilot'`) e `src/usecases/ProcessAgentResponseUseCase.ts`
+- [x] Criar `src/infrastructure/llm/CopilotModelCatalogService.ts`, `src/controllers/LLMModelsController.ts` e `src/api/llmRouter.ts` (`GET /api/llm/copilot/:workspaceId/models`)
+- [x] Registrar dependências, routers (`copilotAuthRouter`, `llmRouter`) e `ensureIndexes` em `src/config/container.ts` e `src/app.ts`
+- [x] Criar testes unitários (`CopilotTokenService.test.ts`, `CopilotAdapter.test.ts`, `LLMFactory.test.ts`, `CopilotModelCatalogService.test.ts`, `LLMModelsController.test.ts`)
 
 ### Verificação
-- [ ] Testes unitários da Fase 3, `npm run build` e `npm run test:unit` aprovados
+- [x] Testes unitários da Fase 3 (58 testes nos 6 arquivos), `npm run build` e `npm run test:unit` (95 arquivos, 809 testes) aprovados
 
 ---
 
