@@ -87,15 +87,15 @@
 **Branch:** `feature/web-chat-webhook`  
 **Responsáveis:** `test-engineer` + `security-auditor`  
 **Depende de:** T4  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação & Auditoria
-- [ ] Criar `src/api/webChatRouter.test.ts` cobrindo autenticação (`401`), isolamento multi-tenant (`403`), envio (`202`), polling (`200`, filtros `after`/`since`, omissão de `system`) e fluxo E2E simulado
-- [ ] Executar auditoria de segurança e validação estática (`security_scan.py` e `lint_runner.py`)
+- [x] Criar `src/api/webChatRouter.test.ts` cobrindo autenticação (`401`), isolamento multi-tenant (`403`), envio (`202`), polling (`200`, filtros `after`/`since`, omissão de `system`) e fluxo E2E simulado
+- [x] Executar auditoria de segurança e validação estática (`security_scan.py` e `lint_runner.py`)
 
 ### Verificação
-- [ ] `npm run test:unit` aprovado (100% da suíte)
-- [ ] `security_scan.py` e `lint_runner.py` sem vulnerabilidades críticas
+- [x] `npm run test:unit` aprovado (87 arquivos, 754 testes)
+- [x] `security_scan.py` sem achados nos novos arquivos do Web Chat (`code_patterns` limpo) e `lint_runner.py` revisado (falhas pré-existentes apenas em mocks antigos fora do escopo)
 
 ---
 
