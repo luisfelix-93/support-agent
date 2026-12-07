@@ -106,32 +106,75 @@ export class SessionTimeoutSweeper {
         return SessionSummary.createFallback(session, 'timeout');
     }
 
+    private resolveSource(session: any): string {
+        if (session.metadata?.source) {
+            return session.metadata.source as string;
+        }
+        if (session.threadId?.startsWith('web:')) {
+            return 'web';
+        }
+        if (session.threadId?.startsWith('spaces/')) {
+            return 'google';
+        }
+        return 'slack';
+    }
+
+    private async sendProviderMessage(
+        session: any,
+        messageText: string,
+        errorLogMessage: string
+    ): Promise<void> {
+        if (!this.chatProviderFactory) {
+            return;
+        }
+        try {
+            const source = this.resolveSource(session);
+            const provider = await this.chatProviderFactory.getProvider(session.workspaceId, source);
+            await provider.sendMessage(session.threadId, messageText);
+        } catch (providerError) {
+            log.warn({ err: providerError, sessionId: session.id }, errorLogMessage);
+        }
+    }
+
+    private async persistAssistantMessage(
+        session: any,
+        messageText: string,
+        errorLogMessage: string
+    ): Promise<void> {
+        if (!this.chatRepository) {
+            return;
+        }
+        try {
+            const context = await this.chatRepository.findById(session.threadId, session.workspaceId);
+            if (!context) {
+                return;
+            }
+            const lastMessage = Array.isArray(context.messages)
+                ? context.messages[context.messages.length - 1]
+                : undefined;
+            if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content === messageText) {
+                return;
+            }
+            context.addMessage(new Message(crypto.randomUUID(), 'assistant', messageText));
+            await this.chatRepository.save(context);
+        } catch (chatError) {
+            log.warn({ err: chatError, sessionId: session.id }, errorLogMessage);
+        }
+    }
+
     private async notifyThread(session: any, summary: SessionSummary): Promise<void> {
         const timeoutMessage = `⏱️ **Sessão de investigação encerrada automaticamente por inatividade.**\n\n${summary.toMarkdown()}`;
 
-        // 1. Envio ao canal de chat via ChatProviderFactory
-        if (this.chatProviderFactory) {
-            try {
-                const source = (session.metadata?.source as string) || (session.threadId?.startsWith('spaces/') ? 'google' : 'slack');
-                const provider = await this.chatProviderFactory.getProvider(session.workspaceId, source);
-                await provider.sendMessage(session.threadId, timeoutMessage);
-            } catch (providerError) {
-                log.warn({ err: providerError, sessionId: session.id }, 'Não foi possível enviar mensagem de encerramento ao chat provider.');
-            }
-        }
-
-        // 2. Persistência do histórico de mensagens no ChatRepository
-        if (this.chatRepository) {
-            try {
-                const context = await this.chatRepository.findById(session.threadId, session.workspaceId);
-                if (context) {
-                    context.addMessage(new Message(crypto.randomUUID(), 'assistant', timeoutMessage));
-                    await this.chatRepository.save(context);
-                }
-            } catch (chatError) {
-                log.warn({ err: chatError, sessionId: session.id }, 'Não foi possível persistir mensagem de encerramento no ChatRepository.');
-            }
-        }
+        await this.sendProviderMessage(
+            session,
+            timeoutMessage,
+            'Não foi possível enviar mensagem de encerramento ao chat provider.'
+        );
+        await this.persistAssistantMessage(
+            session,
+            timeoutMessage,
+            'Não foi possível persistir mensagem de encerramento no ChatRepository.'
+        );
     }
 
     private async notifyWarning(session: any): Promise<void> {
@@ -139,28 +182,15 @@ export class SessionTimeoutSweeper {
             '⏱️ **Aviso de inatividade:** Não identifiquei novas mensagens nesta thread nos últimos 15 minutos. Posso encerrar esta sessão de investigação ou tem mais algum ponto que você queira analisar?\n\n' +
             '_Responda **"Sim"** para confirmar o encerramento e gerar o Resumo Executivo, ou envie sua mensagem caso deseje continuar a investigação._';
 
-        // 1. Envio ao canal de chat via ChatProviderFactory
-        if (this.chatProviderFactory) {
-            try {
-                const source = (session.metadata?.source as string) || (session.threadId?.startsWith('spaces/') ? 'google' : 'slack');
-                const provider = await this.chatProviderFactory.getProvider(session.workspaceId, source);
-                await provider.sendMessage(session.threadId, warningMessage);
-            } catch (providerError) {
-                log.warn({ err: providerError, sessionId: session.id }, 'Não foi possível enviar aviso de inatividade ao chat provider.');
-            }
-        }
-
-        // 2. Persistência do histórico de mensagens no ChatRepository
-        if (this.chatRepository) {
-            try {
-                const context = await this.chatRepository.findById(session.threadId, session.workspaceId);
-                if (context) {
-                    context.addMessage(new Message(crypto.randomUUID(), 'assistant', warningMessage));
-                    await this.chatRepository.save(context);
-                }
-            } catch (chatError) {
-                log.warn({ err: chatError, sessionId: session.id }, 'Não foi possível persistir aviso de inatividade no ChatRepository.');
-            }
-        }
+        await this.sendProviderMessage(
+            session,
+            warningMessage,
+            'Não foi possível enviar aviso de inatividade ao chat provider.'
+        );
+        await this.persistAssistantMessage(
+            session,
+            warningMessage,
+            'Não foi possível persistir aviso de inatividade no ChatRepository.'
+        );
     }
 }

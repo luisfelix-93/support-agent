@@ -3,6 +3,8 @@ import { SessionTimeoutSweeper } from './SessionTimeoutSweeper.js';
 import { InvestigationSession } from '../domain/InvestigationSession.js';
 import { SessionStatus } from '../domain/SessionStatus.js';
 import { SessionSummary } from '../domain/workflows/SessionSummary.js';
+import { ChatContext } from '../domain/ChatContext.js';
+import { Message } from '../domain/Message.js';
 import type { ISessionRepository } from '../domain/ports/ISessionRepository.js';
 import type { ChatProviderFactory } from '../infrastructure/chat/ChatProviderFactory.js';
 import type { IChatRepository } from '../domain/ports/IChatRepository.js';
@@ -322,5 +324,59 @@ describe('SessionTimeoutSweeper', () => {
             { workspaceId: 'ws-metrics', status: SessionStatus.CLOSED_BY_TIMEOUT },
             0.042
         );
+    });
+
+    it('deve resolver provider "web" quando threadId iniciar com "web:" e metadata.source não estiver definido', async () => {
+        const webSession = new InvestigationSession({
+            id: 'sess-web-1',
+            workspaceId: 'ws-web',
+            threadId: 'web:thread-123',
+            status: SessionStatus.ACTIVE,
+            startedAt: new Date('2026-09-18T10:00:00.000Z'),
+            lastInteractionAt: new Date('2026-09-18T10:30:00.000Z'),
+            idleTimeoutMs: 1800000,
+            sessionSummary: createExistingSummary(),
+        });
+
+        vi.mocked(mockSessionRepo.findInactiveSessions).mockResolvedValue([webSession]);
+
+        const result = await sweeper.sweepExpiredSessions(baseDate);
+
+        expect(result.expired).toBe(1);
+        expect(mockChatProviderFactory.getProvider).toHaveBeenCalledWith('ws-web', 'web');
+        expect(mockChatProvider.sendMessage).toHaveBeenCalledWith(
+            'web:thread-123',
+            expect.stringContaining('Sessão de investigação encerrada automaticamente por inatividade.')
+        );
+    });
+
+    it('não deve duplicar mensagem no ChatRepository quando WebChatAdapter já tiver persistido a última resposta', async () => {
+        const summary = createExistingSummary();
+        const expectedTimeoutMessage = `⏱️ **Sessão de investigação encerrada automaticamente por inatividade.**\n\n${summary.toMarkdown()}`;
+        const webSession = new InvestigationSession({
+            id: 'sess-web-dedup',
+            workspaceId: 'ws-web',
+            threadId: 'web:thread-dedup',
+            status: SessionStatus.ACTIVE,
+            startedAt: new Date('2026-09-18T10:00:00.000Z'),
+            lastInteractionAt: new Date('2026-09-18T10:30:00.000Z'),
+            idleTimeoutMs: 1800000,
+            sessionSummary: summary,
+            metadata: { source: 'web' },
+        });
+
+        const context = new ChatContext('web:thread-dedup', 'ws-web', []);
+        vi.mocked(mockChatProvider.sendMessage).mockImplementation(async (_threadId: string, content: string) => {
+            context.addMessage(new Message('msg-web', 'assistant', content));
+        });
+        vi.mocked(mockChatRepo.findById).mockResolvedValue(context);
+        vi.mocked(mockSessionRepo.findInactiveSessions).mockResolvedValue([webSession]);
+
+        await sweeper.sweepExpiredSessions(baseDate);
+
+        expect(mockChatProviderFactory.getProvider).toHaveBeenCalledWith('ws-web', 'web');
+        expect(context.messages).toHaveLength(1);
+        expect(context.messages[0].content).toBe(expectedTimeoutMessage);
+        expect(mockChatRepo.save).not.toHaveBeenCalled();
     });
 });

@@ -32,16 +32,16 @@
 **Branch:** `feature/web-chat-webhook`  
 **Responsável:** `backend-specialist`  
 **Depende de:** T1  
-**Status:** Pendente ⏳  
+**Status:** Concluída ✅  
 
 ### Implementação
-- [ ] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para extrair `workspaceId` direto quando `spaceId` iniciar com `web:`, mantendo guards cross-tenant e `tenant.isActive`
-- [ ] Atualizar `src/services/SessionTimeoutSweeper.ts` para reconhecer `threadId` com prefixo `web:` como canal `'web'` e evitar duplicação ao persistir no `ChatRepository`
-- [ ] Atualizar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/services/SessionTimeoutSweeper.test.ts`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para extrair `workspaceId` direto quando `spaceId` iniciar com `web:`, mantendo guards cross-tenant e `tenant.isActive`
+- [x] Atualizar `src/services/SessionTimeoutSweeper.ts` para reconhecer `threadId` com prefixo `web:` como canal `'web'` e evitar duplicação ao persistir no `ChatRepository`
+- [x] Atualizar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/services/SessionTimeoutSweeper.test.ts`
 
 ### Verificação
-- [ ] `npx vitest run src/usecases/ProcessAgentResponseUseCase.test.ts src/services/SessionTimeoutSweeper.test.ts` aprovado
-- [ ] `npm run build` compila com 0 erros TypeScript strict
+- [x] `npm test -- src/usecases/ProcessAgentResponseUseCase.test.ts src/services/SessionTimeoutSweeper.test.ts` aprovado (2 arquivos, 39 testes)
+- [x] `npm run build` compila com 0 erros TypeScript strict
 
 ---
 

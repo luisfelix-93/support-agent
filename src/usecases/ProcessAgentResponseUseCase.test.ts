@@ -7,6 +7,7 @@ import type { IChatProvider } from '../domain/ports/IChatProvider.js';
 import { SpaceMapping } from '../domain/SpaceMapping.js';
 import { Tenant } from '../domain/Tenant.js';
 import { ChatContext } from '../domain/ChatContext.js';
+import { WebChatAdapter } from '../infrastructure/chat/WebChatAdapter.js';
 import { AgentHarness } from '../harness/AgentHarness.js';
 import { ContextAssembler } from '../harness/ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
@@ -927,6 +928,97 @@ Timeout no gateway de pagamentos externo.
                 'thread-no-summary',
                 expect.stringContaining('RESUMO EXECUTIVO DE SESSÃO')
             );
+        });
+    });
+
+    describe('Web Chat (web:<workspaceId>)', () => {
+        it('deve resolver workspaceId diretamente do prefixo web: sem consultar spaceMappingRepository', async () => {
+            const mockLlmProvider = {
+                generateResponse: vi.fn().mockResolvedValue({ type: 'text', content: 'Resposta para web chat' }),
+            };
+            vi.mocked(LLMFactory.create).mockReturnValue(mockLlmProvider as any);
+
+            const mockSessionRepo = {
+                save: vi.fn().mockResolvedValue(undefined),
+                findById: vi.fn().mockResolvedValue(null),
+                findActiveByThreadId: vi.fn().mockResolvedValue(null),
+                findInactiveSessions: vi.fn().mockResolvedValue([]),
+                createIndexes: vi.fn().mockResolvedValue(undefined),
+            };
+            const webUseCase = new ProcessAgentResponseUse(
+                spaceMappingRepo,
+                tenantRepo,
+                chatRepo,
+                harness,
+                undefined,
+                undefined,
+                mockSessionRepo as any
+            );
+
+            await webUseCase.execute('web:workspace-abc', 'thread-web-1', 'Olá!', chatProvider);
+
+            expect(spaceMappingRepo.findBySpaceId).not.toHaveBeenCalled();
+            expect(tenantRepo.findByWorkspaceId).toHaveBeenCalledWith('workspace-abc');
+            expect(mockSessionRepo.save).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    workspaceId: 'workspace-abc',
+                    threadId: 'thread-web-1',
+                    metadata: expect.objectContaining({ source: 'web' }),
+                })
+            );
+            expect(chatProvider.sendMessage).toHaveBeenCalledWith('thread-web-1', 'Resposta para web chat');
+        });
+
+        it('deve enviar mensagem de espaço não configurado quando spaceId for "web:" vazio', async () => {
+            await useCase.execute('web:', 'thread-web-empty', 'Olá!', chatProvider);
+
+            expect(spaceMappingRepo.findBySpaceId).not.toHaveBeenCalled();
+            expect(tenantRepo.findByWorkspaceId).not.toHaveBeenCalled();
+            expect(chatProvider.sendMessage).toHaveBeenCalledWith(
+                'thread-web-empty',
+                'Este espaço não está configurado.'
+            );
+            expect(chatRepo.save).not.toHaveBeenCalled();
+        });
+
+        it('deve acionar guard cross-tenant quando workspaceId de web: divergir de expectedWorkspaceId', async () => {
+            await useCase.execute('web:ws-1', 'thread-web-guard', 'Olá!', chatProvider, 'ws-other');
+
+            expect(spaceMappingRepo.findBySpaceId).not.toHaveBeenCalled();
+            expect(tenantRepo.findByWorkspaceId).not.toHaveBeenCalled();
+            expect(chatProvider.sendMessage).toHaveBeenCalledWith(
+                'thread-web-guard',
+                'Desculpe, não consigo te atender neste momento.'
+            );
+            expect(chatRepo.save).not.toHaveBeenCalled();
+            expect(LLMFactory.create).not.toHaveBeenCalled();
+        });
+
+        it('deve persistir fallback de erro via WebChatAdapter quando ocorrer falha no processamento', async () => {
+            const webContext = new ChatContext('thread-web-err', 'workspace-abc', []);
+            const webChatRepo = makeChatRepo({
+                findById: vi.fn().mockResolvedValue(webContext),
+                save: vi.fn().mockResolvedValue(undefined),
+            });
+            const failingHarness = {
+                run: vi.fn().mockRejectedValue(new Error('Falha inesperada no harness')),
+            };
+            const webUseCase = new ProcessAgentResponseUse(
+                spaceMappingRepo,
+                tenantRepo,
+                webChatRepo,
+                failingHarness as any
+            );
+            const webAdapter = new WebChatAdapter('workspace-abc', webChatRepo);
+
+            await webUseCase.execute('web:workspace-abc', 'thread-web-err', 'Olá!', webAdapter);
+
+            expect(webContext.messages).toHaveLength(2);
+            expect(webContext.messages[0].role).toBe('user');
+            expect(webContext.messages[1].role).toBe('assistant');
+            expect(webContext.messages[1].content).toBe('Ocorreu um erro ao processar sua solicitação.');
+            expect(webChatRepo.save).toHaveBeenCalledOnce();
+            expect(webChatRepo.save).toHaveBeenCalledWith(webContext);
         });
     });
 });

@@ -51,19 +51,26 @@ export class ProcessAgentResponseUse {
         let mcpClient: IMCPClient | null = null;
         try {
             // 0. Descobre a qual Tenant esse espaço de chat pertence
-            const mapping = await this.spaceMappingRepository.findBySpaceId(spaceId);
-
-            if (!mapping) {
-                await chatProvider.sendMessage(threadId, "Este espaço não está configurado.");
-                return;
+            let workspaceId: string;
+            if (spaceId.startsWith('web:')) {
+                workspaceId = spaceId.slice(4).trim();
+                if (!workspaceId) {
+                    await chatProvider.sendMessage(threadId, "Este espaço não está configurado.");
+                    return;
+                }
+            } else {
+                const mapping = await this.spaceMappingRepository.findBySpaceId(spaceId);
+                if (!mapping) {
+                    await chatProvider.sendMessage(threadId, "Este espaço não está configurado.");
+                    return;
+                }
+                workspaceId = mapping.workspaceId;
             }
 
-            const workspaceId = mapping.workspaceId;
-
-            // Guard cross-tenant: valida workspaceId esperado contra o workspaceId do mapping
-            if (expectedWorkspaceId && mapping.workspaceId !== expectedWorkspaceId) {
+            // Guard cross-tenant: valida workspaceId esperado contra o workspaceId resolvido
+            if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) {
                 log.warn(
-                    { spaceId, mappingWorkspaceId: mapping.workspaceId, expectedWorkspaceId },
+                    { spaceId, mappingWorkspaceId: workspaceId, expectedWorkspaceId },
                     'Tentativa de acesso cross-tenant detectada: divergência entre workspace esperado e mapeado.'
                 );
                 await chatProvider.sendMessage(threadId, "Desculpe, não consigo te atender neste momento.");
@@ -164,13 +171,16 @@ export class ProcessAgentResponseUse {
                     }
 
                     // Cenário C: Criação de nova sessão para este thread
+                    const sessionSource = spaceId.startsWith('web:') || threadId.startsWith('web:')
+                        ? 'web'
+                        : (spaceId.startsWith('spaces/') || threadId.startsWith('spaces/') ? 'google' : 'slack');
                     session = new InvestigationSession({
                         id: crypto.randomUUID(),
                         workspaceId,
                         threadId,
                         channelId: spaceId,
                         metadata: {
-                            source: spaceId.startsWith('spaces/') || threadId.startsWith('spaces/') ? 'google' : 'slack',
+                            source: sessionSource,
                         },
                     });
                     agentSessionsTotal.inc({ workspaceId: session.workspaceId });
