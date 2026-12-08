@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { AgentHarness, getToolCallSignature, getToolTargetKey } from './AgentHarness.js';
+import { AgentHarness, getToolCallSignature } from './AgentHarness.js';
+import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
@@ -784,55 +785,7 @@ describe('AgentHarness', () => {
         });
     });
 
-    describe('Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo', () => {
-        it('getToolTargetKey deve extrair identificador canônico de recurso e ignorar parâmetros cosméticos', () => {
-            const key1 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'attendances', output_format: 'json' }
-            });
-            const key2 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'attendances', schema_name: 'public', output_format: 'markdown' }
-            });
-            const key3 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: '  ATTENDANCES  ' }
-            });
-
-            expect(key1).toBe('discover_postgres_schema:table_name=attendances');
-            expect(key2).toBe('discover_postgres_schema:table_name=attendances');
-            expect(key3).toBe('discover_postgres_schema:table_name=attendances');
-
-            // Recurso diferente gera chave diferente
-            const keyOther = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'users' }
-            });
-            expect(keyOther).toBe('discover_postgres_schema:table_name=users');
-        });
-
-        it('getToolTargetKey deve reconhecer alvos em queries e ferramentas sem parâmetros', () => {
-            const qKey1 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT count(*) FROM attendances', output_format: 'json' }
-            });
-            const qKey2 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT count(*) FROM attendances', output_format: 'markdown' }
-            });
-            const qKey3 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT\n  count(*)\n  FROM   attendances  ', output_format: 'json' }
-            });
-            expect(qKey1).toBe(qKey2);
-            expect(qKey3).toBe(qKey1);
-
-            const emptyKey1 = getToolTargetKey({ name: 'list_my_integrations', parameters: {} });
-            const emptyKey2 = getToolTargetKey({ name: 'list_my_integrations' });
-            expect(emptyKey1).toBe('list_my_integrations');
-            expect(emptyKey2).toBe('list_my_integrations');
-        });
-
+    describe('Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo (com estratégia injetada)', () => {
         it('deve abortar precocemente ao detectar chamadas da mesma ferramenta sobre o mesmo alvo variando apenas parâmetros cosméticos', async () => {
             const { ExecutionPolicy } = await import('./ExecutionPolicy.js');
             const { llmProvider, mcpClient } = makeMocks();
@@ -862,7 +815,18 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências após interrupção de repetição semântica.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(
+                contextAssembler,
+                undefined,
+                policy,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                new InfrastructureToolDeduplicationStrategy()
+            );
             const context = new ChatContext('thread-sem-loop-1', 'ws-1');
 
             const result = await harness.run({

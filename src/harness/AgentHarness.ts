@@ -14,6 +14,8 @@ import { calculateCost } from "../domain/pricing/LLMPricingTable.js";
 import { Message } from "../domain/Message.js";
 import { ExecutionPolicy } from "./ExecutionPolicy.js";
 import { ToolOutputSanitizer } from "./ToolOutputSanitizer.js";
+import type { IToolDeduplicationStrategy } from "../domain/ports/IToolDeduplicationStrategy.js";
+import { DefaultToolDeduplicationStrategy } from "./DefaultToolDeduplicationStrategy.js";
 import { logger } from "../config/logger.js";
 import {
     agentRunsTotal,
@@ -58,64 +60,6 @@ export function getToolCallSignature(toolCall: { name: string; parameters?: Reco
     }
 }
 
-export function getToolTargetKey(toolCall: { name: string; parameters?: Record<string, unknown> }): string {
-    const name = toolCall.name || '';
-    const params = toolCall.parameters ?? {};
-
-    // 1. Chaves de recursos específicos conhecidos (alvo primário)
-    const targetKeys = [
-        'table_name', 'table',
-        'query',
-        'collection_name', 'collection',
-        'pod_name', 'pod',
-        'deployment_name', 'deployment',
-        'service_name', 'service',
-        'namespace',
-        'url', 'endpoint', 'path',
-        'id'
-    ];
-
-    for (const key of targetKeys) {
-        if (params[key] !== undefined && params[key] !== null && String(params[key]).trim() !== '') {
-            const normalizedVal = String(params[key]).trim().toLowerCase().replace(/\s+/g, ' ');
-            return `${name}:${key}=${normalizedVal}`;
-        }
-    }
-
-    // 2. Se não houver chave de recurso explícita, normaliza excluindo parâmetros puramente cosméticos/secundários
-    const ignoredCosmeticKeys = new Set([
-        'output_format',
-        'format',
-        'max_rows',
-        'limit',
-        'step',
-        'since_minutes',
-        'timeout',
-        'pretty',
-        'verbose',
-        'schema_name'
-    ]);
-
-    const filteredParams: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(params)) {
-        if (!ignoredCosmeticKeys.has(k)) {
-            filteredParams[k] = v;
-        }
-    }
-
-    if (Object.keys(filteredParams).length > 0) {
-        try {
-            const sorted = sortKeysRecursively(filteredParams);
-            return `${name}:${JSON.stringify(sorted)}`;
-        } catch {
-            return `${name}:${JSON.stringify(filteredParams)}`;
-        }
-    }
-
-    // 3. Ferramentas sem parâmetros ou apenas com parâmetros cosméticos (ex.: list_my_integrations)
-    return name;
-}
-
 export class AgentHarness implements IAgentHarness {
     constructor(
         private readonly contextAssembler: IContextAssembler,
@@ -126,7 +70,8 @@ export class AgentHarness implements IAgentHarness {
         private readonly embeddingProvider?: IEmbeddingProvider,
         private readonly agentRunRepository?: IAgentRunRepository,
         private readonly memoryReranker?: IMemoryReranker,
-        private readonly toolOutputSanitizer: ToolOutputSanitizer = new ToolOutputSanitizer()
+        private readonly toolOutputSanitizer: ToolOutputSanitizer = new ToolOutputSanitizer(),
+        private readonly toolDeduplicationStrategy: IToolDeduplicationStrategy = new DefaultToolDeduplicationStrategy()
     ) {}
 
     async run(input: AgentRunInput): Promise<AgentRunResult> {
@@ -471,7 +416,7 @@ export class AgentHarness implements IAgentHarness {
 
                         const toolCall = currentDecision.tool;
                         const signature = getToolCallSignature(toolCall);
-                        const targetKey = getToolTargetKey(toolCall);
+                        const targetKey = this.toolDeduplicationStrategy.getTargetKey(toolCall);
 
                         let isStagnated = false;
 

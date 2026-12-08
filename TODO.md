@@ -22,12 +22,12 @@
 - [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - limpar contrato IAgentHarness, introduzir AgentDefinition e suporte a AbortSignal`)
 
 ### Sub-Fase 1B: Extração de `getToolTargetKey` para estratégia injetável
-- [ ] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`
-- [ ] Criar `src/harness/DefaultToolDeduplicationStrategy.ts` (sem chaves hardcoded de domínio/infra)
-- [ ] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.ts` movendo as heurísticas de `getToolTargetKey`
-- [ ] Atualizar `src/harness/AgentHarness.ts` e `src/config/container.ts` para injetar `IToolDeduplicationStrategy`
-- [ ] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.test.ts` e atualizar `src/harness/AgentHarness.test.ts`
-- [ ] Validar `npm run build` e `npm run test:unit` e commitar (`AAAAmmDD - ...`)
+- [x] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`
+- [x] Criar `src/harness/DefaultToolDeduplicationStrategy.ts` (sem chaves hardcoded de domínio/infra)
+- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.ts` movendo as heurísticas de `getToolTargetKey`
+- [x] Atualizar `src/harness/AgentHarness.ts` e `src/config/container.ts` para injetar `IToolDeduplicationStrategy`
+- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.test.ts` e atualizar `src/harness/AgentHarness.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - extrair getToolTargetKey para estrategia injetavel de deduplicacao de ferramentas`)
 
 ### Sub-Fase 1C: Movimentação de `InvestigationEngine` para `src/domain/workflows/`
 - [ ] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`

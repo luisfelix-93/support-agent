@@ -124,7 +124,7 @@ describe('Multi-MCP Investigation E2E Integration Test', () => {
             governanceService,
             {
                 // Política de governança: proíbe explicitamente deleções
-                rules: [
+                customRules: [
                     { pattern: '*delete*', riskLevel: 'FORBIDDEN' }
                 ]
             }
@@ -167,6 +167,7 @@ describe('Multi-MCP Investigation E2E Integration Test', () => {
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),

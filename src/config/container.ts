@@ -44,6 +44,7 @@ import { LLMMemoryExtractor } from '../infrastructure/memory/LLMMemoryExtractor.
 import { OpenAIEmbeddingProvider } from '../infrastructure/llm/OpenAIEmbeddingProvider.js';
 import { ContextAssembler } from '../harness/ContextAssembler.js';
 import { AgentHarness } from '../harness/AgentHarness.js';
+import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
 import { ContextualMemoryReranker } from '../services/ContextualMemoryReranker.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { InvestigationEngine } from '../harness/InvestigationEngine.js';
@@ -133,6 +134,8 @@ if (isLongTermMemoryEnabled) {
     });
 }
 
+const toolDeduplicationStrategy = new InfrastructureToolDeduplicationStrategy();
+
 const agentHarness = new AgentHarness(
     contextAssembler,
     shortTermMemory,
@@ -141,7 +144,9 @@ const agentHarness = new AgentHarness(
     queueAdapter,
     embeddingProvider,
     agentRunRepository,
-    memoryReranker
+    memoryReranker,
+    undefined,
+    toolDeduplicationStrategy
 );
 
 // ─── Playbooks & Investigation Engine ───────────────
