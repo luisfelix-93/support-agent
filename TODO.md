@@ -44,7 +44,7 @@
 
 **Branch:** `feature/harness-phase-2-orchestration` (base: `feature/harness-separation`)  
 **Depende de:** Fase 1  
-**Status:** Em Andamento 🔄
+**Status:** Concluída ✅
 
 ### Sub-Fase 2A: Camada `src/orchestration/` (`IAgentOrchestrator`, `MemoryContextCoordinator` e `AgentOrchestrator`)
 - [x] Criar `src/domain/ports/IAgentOrchestrator.ts` com `AgentOrchestrationInput`, `AgentOrchestrationResult` e `IAgentOrchestrator`
@@ -66,8 +66,8 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - delegar resolucao do ProcessAgentResponseUseCase para AgentOrchestrator e atualizar container`)
 
 ### Sub-Fase 2D: Testes Arquiteturais de Fronteira & Fechamento da Fase 2
-- [ ] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
-- [ ] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`AAAAmmDD - ...`)
+- [x] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteiras da camada AgentOrchestration e concluir Fase 2`)
 
 ---
 

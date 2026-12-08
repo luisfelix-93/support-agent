@@ -9,6 +9,24 @@ const FORBIDDEN_DOMAIN_PATTERNS = [
     /EvidenceLedger/,
 ];
 
+const FORBIDDEN_MEMORY_PATTERNS = [
+    /IMemoryRepository/,
+    /IShortTermMemory/,
+    /IMemoryReranker/,
+    /IEmbeddingProvider/,
+    /IContextAssembler/,
+    /\.\.\/domain\/Memory/,
+];
+
+const FORBIDDEN_ORCHESTRATION_INFRA_PATTERNS = [
+    /ProcessAgentResponseUseCase/,
+    /infrastructure\/chat\//,
+    /infrastructure\/llm\//,
+    /infrastructure\/mcp\//,
+    /infrastructure\/database\//,
+    /infrastructure\/queue\//,
+];
+
 describe('AgentHarness Architectural Boundaries', () => {
     it('arquivos de produção em src/harness/ e IAgentHarness.ts não devem importar módulos de resolução/domínio', () => {
         const harnessDir = path.resolve(process.cwd(), 'src', 'harness');
@@ -27,6 +45,43 @@ describe('AgentHarness Architectural Boundaries', () => {
         for (const filePath of filesToCheck) {
             const content = fs.readFileSync(filePath, 'utf-8');
             for (const pattern of FORBIDDEN_DOMAIN_PATTERNS) {
+                expect(
+                    content,
+                    `Arquivo ${path.relative(process.cwd(), filePath)} violou fronteira ao referenciar ${pattern}`
+                ).not.toMatch(pattern);
+            }
+        }
+    });
+
+    it('AgentHarness.ts e IAgentHarness.ts não devem importar dependências de Memory 2.0', () => {
+        const filesToCheck = [
+            path.resolve(process.cwd(), 'src', 'harness', 'AgentHarness.ts'),
+            path.resolve(process.cwd(), 'src', 'domain', 'ports', 'IAgentHarness.ts'),
+        ];
+
+        for (const filePath of filesToCheck) {
+            const content = fs.readFileSync(filePath, 'utf-8');
+            for (const pattern of FORBIDDEN_MEMORY_PATTERNS) {
+                expect(
+                    content,
+                    `Arquivo ${path.relative(process.cwd(), filePath)} violou fronteira de memória ao referenciar ${pattern}`
+                ).not.toMatch(pattern);
+            }
+        }
+    });
+
+    it('arquivos de produção em src/orchestration/ não devem depender de UseCases nem adaptadores concretos de infraestrutura', () => {
+        const orchestrationDir = path.resolve(process.cwd(), 'src', 'orchestration');
+        const productionFiles = fs
+            .readdirSync(orchestrationDir)
+            .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+            .map((file) => path.join(orchestrationDir, file));
+
+        expect(productionFiles.length).toBeGreaterThan(0);
+
+        for (const filePath of productionFiles) {
+            const content = fs.readFileSync(filePath, 'utf-8');
+            for (const pattern of FORBIDDEN_ORCHESTRATION_INFRA_PATTERNS) {
                 expect(
                     content,
                     `Arquivo ${path.relative(process.cwd(), filePath)} violou fronteira ao referenciar ${pattern}`
