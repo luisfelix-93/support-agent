@@ -21,6 +21,7 @@ export interface AgentRunInput {
     agent?: AgentDefinition;
     tools?: any[];
     systemInstructions?: string;
+    preAssembledContext?: boolean;
     sessionId?: string;
     signal?: AbortSignal;
     metadata?: Record<string, unknown>;

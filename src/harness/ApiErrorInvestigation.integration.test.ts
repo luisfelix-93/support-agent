@@ -119,15 +119,7 @@ A regressão decorre de um NullPointerException no método ProcessPayment ao ten
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
         const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({

@@ -1,23 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AgentHarness, getToolCallSignature } from './AgentHarness.js';
 import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
-import { ContextAssembler } from './ContextAssembler.js';
-import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { Message } from '../domain/Message.js';
 import type { ILLMProvider } from '../domain/ports/ILLMProvider.js';
 import type { IMCPClient } from '../domain/ports/IMCPClient.js';
-import type { IShortTermMemory } from '../domain/ports/IShortTermMemory.js';
-import type { IMemoryRepository } from '../domain/ports/IMemoryRepository.js';
 import type { IQueueService } from '../domain/ports/IQueueService.js';
-import type { IEmbeddingProvider } from '../domain/ports/IEmbeddingProvider.js';
 import type { IAgentRunRepository } from '../domain/ports/IAgentRunRepository.js';
-import type { Memory } from '../domain/Memory.js';
 
 describe('AgentHarness', () => {
-    const tokenCounter = new TiktokenAdapter();
-    const contextAssembler = new ContextAssembler(tokenCounter);
-
     const makeMocks = () => {
         const llmProvider: ILLMProvider = {
             generateResponse: vi.fn()
@@ -31,38 +22,10 @@ describe('AgentHarness', () => {
             close: vi.fn()
         };
 
-        const shortTermMemory: IShortTermMemory = {
-            get: vi.fn().mockResolvedValue(null),
-            set: vi.fn().mockResolvedValue(undefined),
-            clear: vi.fn().mockResolvedValue(undefined)
-        };
-
-        const memoryRepository: IMemoryRepository = {
-            save: vi.fn().mockResolvedValue(undefined),
-            saveBatch: vi.fn().mockResolvedValue(undefined),
-            searchRelevant: vi.fn().mockResolvedValue([]),
-            searchHybrid: vi.fn().mockResolvedValue([]),
-            findByTenantId: vi.fn().mockResolvedValue([]),
-            findByWorkspaceId: vi.fn().mockResolvedValue([]),
-            findById: vi.fn().mockResolvedValue(null),
-            delete: vi.fn().mockResolvedValue(true),
-            find: vi.fn().mockResolvedValue({ total: 0, memories: [] }),
-            update: vi.fn().mockResolvedValue(null),
-            updateStatus: vi.fn().mockResolvedValue(true),
-            findCandidates: vi.fn().mockResolvedValue([]),
-            findExpired: vi.fn().mockResolvedValue([]),
-            purgeExpired: vi.fn().mockResolvedValue(0),
-        };
-
         const queueService: IQueueService = {
             dispatchMessageProcessing: vi.fn().mockResolvedValue(undefined),
             dispatchMemoryPromotion: vi.fn().mockResolvedValue(undefined),
             dispatchEvaluation: vi.fn().mockResolvedValue(undefined),
-        };
-
-        const embeddingProvider: IEmbeddingProvider = {
-            generateEmbedding: vi.fn().mockResolvedValue([0.1, 0.2, 0.3]),
-            generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
         };
 
         const agentRunRepository: IAgentRunRepository = {
@@ -75,7 +38,7 @@ describe('AgentHarness', () => {
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        return { llmProvider, mcpClient, shortTermMemory, memoryRepository, queueService, embeddingProvider, agentRunRepository };
+        return { llmProvider, mcpClient, queueService, agentRunRepository };
     };
 
     it('deve executar o fluxo de texto e retornar resultado completed', async () => {
@@ -85,7 +48,7 @@ describe('AgentHarness', () => {
             content: 'Olá! Sou seu agente de suporte.'
         });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -106,142 +69,6 @@ describe('AgentHarness', () => {
         expect(result.tokens?.totalTokens).toBeGreaterThanOrEqual(0);
     });
 
-    it('deve salvar resposta no shortTermMemory se fornecido', async () => {
-        const { llmProvider, mcpClient, shortTermMemory } = makeMocks();
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Mensagem salva.'
-        });
-
-        const harness = new AgentHarness(contextAssembler, shortTermMemory);
-        const context = new ChatContext('thread-1', 'ws-1');
-
-        await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Oi',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(shortTermMemory.set).toHaveBeenCalledTimes(1);
-        expect(shortTermMemory.set).toHaveBeenCalledWith(
-            'ws-1',
-            'thread-1',
-            expect.arrayContaining([
-                expect.objectContaining({ content: 'Mensagem salva.' })
-            ])
-        );
-    });
-
-    it('deve buscar e injetar memórias relevantes de longo prazo', async () => {
-        const { llmProvider, mcpClient, memoryRepository, embeddingProvider } = makeMocks();
-        const fakeMemory: Memory = {
-            id: 'mem-1',
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            type: 'fact',
-            status: 'active',
-            content: 'Cliente possui plano Enterprise.',
-            importance: 0.9,
-            createdAt: new Date(),
-            updatedAt: new Date()
-        };
-
-        vi.mocked(memoryRepository.searchHybrid).mockResolvedValueOnce([{
-            memory: fakeMemory,
-            score: 0.9,
-            vectorRank: 1,
-            textRank: 1,
-        }]);
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Identifiquei que você possui plano Enterprise!'
-        });
-
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            memoryRepository,
-            undefined,
-            embeddingProvider
-        );
-
-        const context = new ChatContext('thread-1', 'ws-1');
-        const result = await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Qual é o meu plano?',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(memoryRepository.searchHybrid).toHaveBeenCalledWith(
-            expect.objectContaining({
-                tenantId: 'tenant-1',
-                workspaceId: 'ws-1',
-                query: 'Qual é o meu plano?'
-            })
-        );
-        expect(result.status).toBe('completed');
-    });
-
-    it('deve usar searchRelevant como fallback caso searchHybrid não esteja definido', async () => {
-        const { llmProvider, mcpClient, memoryRepository, embeddingProvider } = makeMocks();
-        const fakeMemory: Memory = {
-            id: 'mem-fallback',
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            type: 'fact',
-            status: 'active',
-            content: 'Cliente possui plano Enterprise.',
-            importance: 0.9,
-            createdAt: new Date(),
-            updatedAt: new Date()
-        };
-
-        // Remove searchHybrid para simular repositório legado
-        (memoryRepository as any).searchHybrid = undefined;
-        vi.mocked(memoryRepository.searchRelevant).mockResolvedValueOnce([fakeMemory]);
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Identifiquei que você possui plano Enterprise!'
-        });
-
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            memoryRepository,
-            undefined,
-            embeddingProvider
-        );
-
-        const context = new ChatContext('thread-1', 'ws-1');
-        await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Qual é o meu plano?',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(memoryRepository.searchRelevant).toHaveBeenCalledWith(
-            expect.objectContaining({
-                tenantId: 'tenant-1',
-                workspaceId: 'ws-1',
-                query: 'Qual é o meu plano?'
-            })
-        );
-    });
-
     it('deve executar o fluxo de ferramenta (tool_call) e resolver texto final', async () => {
         const { llmProvider, mcpClient } = makeMocks();
         vi.mocked(llmProvider.generateResponse)
@@ -256,7 +83,7 @@ describe('AgentHarness', () => {
 
         vi.mocked(mcpClient.executeTool).mockResolvedValueOnce({ status: 'enviado' });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -296,7 +123,7 @@ describe('AgentHarness', () => {
                 content: 'Resumo das informações.'
             });
 
-        const harness = new AgentHarness(contextAssembler, undefined, policy);
+        const harness = new AgentHarness(policy);
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -324,7 +151,7 @@ describe('AgentHarness', () => {
             content: 'Serviço temporariamente indisponível.'
         });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -361,7 +188,7 @@ describe('AgentHarness', () => {
             new CircuitBreakerOpenError('mcp-circuit', 5000)
         );
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -392,7 +219,7 @@ describe('AgentHarness', () => {
             return { type: 'text', content: 'Demorou demais' };
         });
 
-        const harness = new AgentHarness(contextAssembler, undefined, policy);
+        const harness = new AgentHarness(policy);
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -415,13 +242,9 @@ describe('AgentHarness', () => {
         abortController.abort();
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
         const context = new ChatContext('thread-cancel-pre', 'ws-cancel');
 
@@ -454,13 +277,9 @@ describe('AgentHarness', () => {
         setTimeout(() => abortController.abort(), 10);
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
         const context = new ChatContext('thread-cancel-mid', 'ws-cancel');
 
@@ -483,13 +302,9 @@ describe('AgentHarness', () => {
     it('deve acumular LLMCallRecord, persistir AgentRun e despachar auto-avaliação', async () => {
         const mocks = makeMocks();
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
 
         vi.mocked(mocks.llmProvider.generateResponse).mockResolvedValueOnce({
@@ -542,9 +357,8 @@ describe('AgentHarness', () => {
         );
     });
 
-    it('deve repassar systemInstructions ao ContextAssembler e salvar playbookIds no AgentRun', async () => {
+    it('deve injetar systemInstructions no contexto quando preAssembledContext for falso e salvar playbookIds no AgentRun', async () => {
         const mocks = makeMocks();
-        const spyAssemble = vi.spyOn(contextAssembler, 'assemble');
 
         vi.mocked(mocks.llmProvider.generateResponse).mockResolvedValueOnce({
             type: 'text',
@@ -552,13 +366,9 @@ describe('AgentHarness', () => {
         });
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
 
         const context = new ChatContext('thread-pb', 'ws-pb');
@@ -579,10 +389,11 @@ describe('AgentHarness', () => {
 
         expect(result.status).toBe('completed');
         expect(result.metadata?.playbookIds).toEqual(['api-error', 'latency']);
-        expect(spyAssemble).toHaveBeenCalledWith(
-            expect.anything(),
+        const llmContext = vi.mocked(mocks.llmProvider.generateResponse).mock.calls[0][0] as ChatContext;
+        expect(llmContext.messages[0]).toEqual(
             expect.objectContaining({
-                systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
+                role: 'system',
+                content: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
             })
         );
 
@@ -604,13 +415,9 @@ describe('AgentHarness', () => {
         });
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
         const context = new ChatContext('thread-sess-1', 'ws-1');
 
@@ -671,7 +478,7 @@ describe('AgentHarness', () => {
                 content: 'Investigação aprofundada de 12 passos concluída.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-deep-1', 'ws-1');
 
             const result = await harness.run({
@@ -715,7 +522,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências obtidas antes da interrupção do loop.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-loop-1', 'ws-1');
 
             const result = await harness.run({
@@ -764,7 +571,7 @@ describe('AgentHarness', () => {
                 content: 'Finalizado sem disparar loop.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-alternate-1', 'ws-1');
 
             const result = await harness.run({
@@ -816,12 +623,7 @@ describe('AgentHarness', () => {
             });
 
             const harness = new AgentHarness(
-                contextAssembler,
-                undefined,
                 policy,
-                undefined,
-                undefined,
-                undefined,
                 undefined,
                 undefined,
                 undefined,
@@ -876,7 +678,7 @@ describe('AgentHarness', () => {
                 content: 'Esquemas de attendances e users obtidos com sucesso.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-sem-ok-1', 'ws-1');
 
             const result = await harness.run({
@@ -927,7 +729,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese de emergência: tempo limite próximo do fim.',
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-1', 'ws-1');
 
             const result = await harness.run({
@@ -986,7 +788,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências após execução da primeira query.',
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-2', 'ws-1');
 
             const result = await harness.run({
@@ -1032,7 +834,7 @@ describe('AgentHarness', () => {
                 })
                 .mockRejectedValueOnce(new Error('LLM indisponível no drain'));
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-3', 'ws-1');
 
             const result = await harness.run({
@@ -1086,7 +888,7 @@ describe('AgentHarness', () => {
                 content: 'Pod auth-pod está em estado Running.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy, undefined, undefined, undefined, agentRunRepository);
+            const harness = new AgentHarness(policy, agentRunRepository);
             const context = new ChatContext('thread-sanitized-1', 'ws-1');
 
             const result = await harness.run({
@@ -1138,7 +940,7 @@ describe('AgentHarness', () => {
                 content: 'Logs analisados.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-log-trunc-1', 'ws-1');
 
             const result = await harness.run({

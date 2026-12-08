@@ -44,13 +44,30 @@
 
 **Branch:** `feature/harness-phase-2-orchestration` (base: `feature/harness-separation`)  
 **Depende de:** Fase 1  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
-- [ ] Criar camada `AgentOrchestration` (`InvestigationOrchestrator` ou equivalente)
-- [ ] Mover orquestração de Memory 2.0 (`IMemoryRepository`, `IMemoryReranker`, `IContextAssembler`, `IShortTermMemory`, `dispatchMemoryPromotion`) para fora de `AgentHarness.ts`
-- [ ] Mover filtragem de ferramentas (`ToolFilterOptions`), montagem de `AgentDefinition`, `EvidenceLedger` e pós-processamento (`SessionSummary`, `ClosureIntentDetector`) para `AgentOrchestration`
-- [ ] Enxugar `ProcessAgentResponseUseCase` para atuar apenas na fronteira de aplicação (tenant, workspace, sessão, `IChatProvider`)
-- [ ] Atualizar `src/config/container.ts` e suítes de testes unitários/integração
+### Sub-Fase 2A: Camada `src/orchestration/` (`IAgentOrchestrator`, `MemoryContextCoordinator` e `AgentOrchestrator`)
+- [x] Criar `src/domain/ports/IAgentOrchestrator.ts` com `AgentOrchestrationInput`, `AgentOrchestrationResult` e `IAgentOrchestrator`
+- [x] Criar `src/orchestration/MemoryContextCoordinator.ts` encapsulando busca híbrida/vetorial, rerank, `IContextAssembler`, `IShortTermMemory` e promoção assíncrona
+- [x] Criar `src/orchestration/AgentOrchestrator.ts` coordenando `InvestigationEngine`, descoberta contextual de ferramentas, `MemoryContextCoordinator`, `IAgentHarness` e pós-processamento (`SessionSummary`)
+- [x] Criar testes unitários em `src/orchestration/MemoryContextCoordinator.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - criar camada AgentOrchestration com MemoryContextCoordinator e AgentOrchestrator`)
+
+### Sub-Fase 2B: Remoção de Memory 2.0 do `AgentHarness` (Executor Puro)
+- [x] Adicionar `preAssembledContext?: boolean` em `src/domain/ports/IAgentHarness.ts`
+- [x] Remover dependências de memória (`IMemoryRepository`, `IShortTermMemory`, `IMemoryReranker`, `IEmbeddingProvider`, `IContextAssembler`) de `src/harness/AgentHarness.ts`
+- [x] Atualizar `src/config/container.ts`, `src/harness/AgentHarness.test.ts` e testes de integração (`HybridMemoryLifecycle`, `AgentHarness.integration`, etc.)
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - remover acoplamento de Memory 2.0 do AgentHarness tornando-o executor puro`)
+
+### Sub-Fase 2C: Enxugamento de `ProcessAgentResponseUseCase` e atualização do `container.ts`
+- [x] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`
+- [x] Atualizar `src/config/container.ts` exportando `agentOrchestrator` e injetando-o em `ProcessAgentResponseUse`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/HybridSessionLifecycle.integration.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - delegar resolucao do ProcessAgentResponseUseCase para AgentOrchestrator e atualizar container`)
+
+### Sub-Fase 2D: Testes Arquiteturais de Fronteira & Fechamento da Fase 2
+- [x] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteiras da camada AgentOrchestration e concluir Fase 2`)
 
 ---
 

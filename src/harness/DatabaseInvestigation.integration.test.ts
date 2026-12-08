@@ -119,15 +119,7 @@ Esgotamento completo do pool de conexões (100/100) provocado por uma consulta s
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
         const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
