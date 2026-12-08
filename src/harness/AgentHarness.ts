@@ -641,7 +641,7 @@ export class AgentHarness implements IAgentHarness {
 
                     log.info({ durationMs, iterations: run.iterations, status }, 'Execução do Agent Harness concluída.');
 
-                    const isPartial = status === 'max_iterations' || status === 'timeout' || status === 'cancelled';
+                    const isPartial = gracefulDrainExecuted || status === 'max_iterations' || status === 'timeout' || status === 'cancelled';
 
                     return {
                         runId,
