@@ -244,9 +244,12 @@ O serviço payment-svc excedeu o limite de memória de 512Mi durante pico de car
             context,
             llmProvider: mockLlmProvider,
             mcpClient: compositeClient,
-            tools: allDiscoveredTools.tools,
-            systemInstructions: plan!.systemInstructions,
-            playbookIds: plan!.playbookIds
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: plan!.systemInstructions,
+                tools: allDiscoveredTools.tools,
+                metadata: { playbookIds: plan!.playbookIds },
+            },
         });
 
         // 9. Asserções de Resultado e Comportamento

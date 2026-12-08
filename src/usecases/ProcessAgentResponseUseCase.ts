@@ -283,9 +283,16 @@ export class ProcessAgentResponseUse {
                 context,
                 llmProvider,
                 mcpClient,
+                agent: {
+                    id: investigationPlan ? 'sre-investigation' : 'support-default',
+                    systemInstructions: investigationPlan?.systemInstructions,
+                    tools: mcpTools,
+                    metadata: investigationPlan?.playbookIds
+                        ? { playbookIds: investigationPlan.playbookIds }
+                        : undefined,
+                },
                 tools: mcpTools,
                 systemInstructions: investigationPlan?.systemInstructions,
-                playbookIds: investigationPlan?.playbookIds,
             });
 
             // Registra os tokens consumidos pelo turno na sessão ativa

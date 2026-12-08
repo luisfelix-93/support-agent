@@ -128,6 +128,7 @@ A regressão decorre de um NullPointerException no método ProcessPayment ao ten
             agentRunRepository
         );
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -136,9 +137,12 @@ A regressão decorre de um NullPointerException no método ProcessPayment ao ten
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
@@ -146,12 +150,12 @@ A regressão decorre de um NullPointerException no método ProcessPayment ao ten
         expect(result.toolCalls).toHaveLength(2);
         expect(result.toolCalls[0].toolName).toBe('loki_query_logs');
         expect(result.toolCalls[1].toolName).toBe('prometheus_query');
-        expect(result.playbookIds).toEqual(['api-error']);
+        expect(result.metadata?.playbookIds).toEqual(['api-error']);
 
         expect(savedRuns).toHaveLength(1);
         expect(savedRuns[0].playbookIds).toEqual(['api-error']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.serviceName).toBe('payment-api');
         expect(extractedSummary!.rootCauseHypothesis).toContain('NullPointerException');

@@ -404,8 +404,79 @@ describe('AgentHarness', () => {
             mcpClient
         });
 
-        expect(result.status).toBe('failed');
+        expect(result.status).toBe('timeout');
         expect(result.response).toContain('Tempo limite');
+    });
+
+    it('deve cancelar a execução imediatamente quando AbortSignal já estiver abortado', async () => {
+        const mocks = makeMocks();
+        const abortController = new AbortController();
+        abortController.abort();
+
+        const harness = new AgentHarness(
+            contextAssembler,
+            mocks.shortTermMemory,
+            undefined,
+            mocks.memoryRepository,
+            mocks.queueService,
+            mocks.embeddingProvider,
+            mocks.agentRunRepository
+        );
+        const context = new ChatContext('thread-cancel-pre', 'ws-cancel');
+
+        const result = await harness.run({
+            tenantId: 'tenant-cancel',
+            workspaceId: 'ws-cancel',
+            threadId: 'thread-cancel-pre',
+            userMessage: 'Cancelar antes de iniciar',
+            context,
+            llmProvider: mocks.llmProvider,
+            mcpClient: mocks.mcpClient,
+            signal: abortController.signal,
+        });
+
+        expect(result.status).toBe('cancelled');
+        expect(mocks.llmProvider.generateResponse).not.toHaveBeenCalled();
+        expect(mocks.agentRunRepository.save).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(mocks.agentRunRepository.save).mock.calls[0][0].status).toBe('cancelled');
+    });
+
+    it('deve cancelar a execução em andamento quando AbortSignal for acionado', async () => {
+        const mocks = makeMocks();
+        const abortController = new AbortController();
+
+        vi.mocked(mocks.llmProvider.generateResponse).mockImplementation(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return { type: 'text', content: 'Resposta tardia' };
+        });
+
+        setTimeout(() => abortController.abort(), 10);
+
+        const harness = new AgentHarness(
+            contextAssembler,
+            mocks.shortTermMemory,
+            undefined,
+            mocks.memoryRepository,
+            mocks.queueService,
+            mocks.embeddingProvider,
+            mocks.agentRunRepository
+        );
+        const context = new ChatContext('thread-cancel-mid', 'ws-cancel');
+
+        const result = await harness.run({
+            tenantId: 'tenant-cancel',
+            workspaceId: 'ws-cancel',
+            threadId: 'thread-cancel-mid',
+            userMessage: 'Cancelar durante execução',
+            context,
+            llmProvider: mocks.llmProvider,
+            mcpClient: mocks.mcpClient,
+            signal: abortController.signal,
+        });
+
+        expect(result.status).toBe('cancelled');
+        expect(mocks.agentRunRepository.save).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(mocks.agentRunRepository.save).mock.calls[0][0].status).toBe('cancelled');
     });
 
     it('deve acumular LLMCallRecord, persistir AgentRun e despachar auto-avaliação', async () => {
@@ -498,12 +569,15 @@ describe('AgentHarness', () => {
             context,
             llmProvider: mocks.llmProvider,
             mcpClient: mocks.mcpClient,
-            systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
-            playbookIds: ['api-error', 'latency'],
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
+                metadata: { playbookIds: ['api-error', 'latency'] },
+            },
         });
 
         expect(result.status).toBe('completed');
-        expect(result.playbookIds).toEqual(['api-error', 'latency']);
+        expect(result.metadata?.playbookIds).toEqual(['api-error', 'latency']);
         expect(spyAssemble).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({

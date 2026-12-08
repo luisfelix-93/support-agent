@@ -128,6 +128,7 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
             agentRunRepository
         );
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -136,9 +137,12 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
@@ -146,9 +150,9 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
         expect(result.toolCalls).toHaveLength(2);
         expect(result.toolCalls[0].toolName).toBe('get_pod_status');
         expect(result.toolCalls[1].toolName).toBe('get_cluster_events');
-        expect(result.playbookIds).toEqual(['kubernetes']);
+        expect(result.metadata?.playbookIds).toEqual(['kubernetes']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.serviceName).toBe('catalog-svc');
         expect(extractedSummary!.rootCauseHypothesis).toContain('Exit Code 137 por OOMKilled');

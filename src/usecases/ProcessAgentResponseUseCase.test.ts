@@ -267,7 +267,11 @@ describe('ProcessAgentResponseUseCase', () => {
             expect(customHarness.run).toHaveBeenCalledWith(
                 expect.objectContaining({
                     systemInstructions: 'DIRETRIZ DE ERRO 500',
-                    playbookIds: ['api-error'],
+                    agent: expect.objectContaining({
+                        id: 'sre-investigation',
+                        systemInstructions: 'DIRETRIZ DE ERRO 500',
+                        metadata: { playbookIds: ['api-error'] },
+                    }),
                 })
             );
             expect(chatProvider.sendMessage).toHaveBeenCalledWith('thread-1', 'Diagnóstico concluído.');
@@ -327,7 +331,11 @@ describe('ProcessAgentResponseUseCase', () => {
                 expect.objectContaining({
                     tenantId: 'workspace-multi',
                     systemInstructions: 'DIRETRIZ K8S',
-                    playbookIds: ['kubernetes'],
+                    agent: expect.objectContaining({
+                        id: 'sre-investigation',
+                        systemInstructions: 'DIRETRIZ K8S',
+                        metadata: { playbookIds: ['kubernetes'] },
+                    }),
                     mcpClient: expect.any(Object),
                 })
             );

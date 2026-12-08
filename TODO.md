@@ -14,12 +14,12 @@
 **Status:** Em Andamento 🔄
 
 ### Sub-Fase 1A: Limpeza de `IAgentHarness`, `AgentDefinition` e `AbortSignal`
-- [ ] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
-- [ ] Remover `EvidenceLedger` e `playbookIds` de `src/domain/ports/IAgentHarness.ts` e introduzir `AgentDefinition`, `signal?: AbortSignal` e `metadata?: Record<string, unknown>`
-- [ ] Atualizar `src/harness/AgentHarness.ts` para resolver `input.agent` (`AgentDefinition`), tratar `AbortSignal` (`cancelled`) e distinguir `timeout` sem `gracefulDrainExecuted`
-- [ ] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para passar `agent: AgentDefinition` ao `harness.run(...)`
-- [ ] Atualizar/adicionar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/AgentHarness.test.ts`
-- [ ] Validar `npm run build` e `npm run test:unit` e commitar (`AAAAmmDD - ...`)
+- [x] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
+- [x] Remover `EvidenceLedger` e `playbookIds` de `src/domain/ports/IAgentHarness.ts` e introduzir `AgentDefinition`, `signal?: AbortSignal` e `metadata?: Record<string, unknown>`
+- [x] Atualizar `src/harness/AgentHarness.ts` para resolver `input.agent` (`AgentDefinition`), tratar `AbortSignal` (`cancelled`) e distinguir `timeout` sem `gracefulDrainExecuted`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para passar `agent: AgentDefinition` ao `harness.run(...)`
+- [x] Atualizar/adicionar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/AgentHarness.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - limpar contrato IAgentHarness, introduzir AgentDefinition e suporte a AbortSignal`)
 
 ### Sub-Fase 1B: Extração de `getToolTargetKey` para estratégia injetável
 - [ ] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`

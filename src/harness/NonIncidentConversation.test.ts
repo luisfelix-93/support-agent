@@ -64,12 +64,15 @@ describe('NonIncidentConversation Test (Zero Regressão)', () => {
             context,
             llmProvider,
             mcpClient,
-            systemInstructions: plan?.systemInstructions,
-            playbookIds: plan?.playbookIds,
+            agent: {
+                id: 'support-default',
+                systemInstructions: plan?.systemInstructions,
+                metadata: plan?.playbookIds ? { playbookIds: plan.playbookIds } : undefined,
+            },
         });
 
         expect(result.status).toBe('completed');
-        expect(result.playbookIds).toBeUndefined();
+        expect(result.metadata?.playbookIds).toBeUndefined();
         expect(result.iterations).toBe(0);
         expect(result.response).toBe('Para configurar o Slack, acesse a rota /api/chat-configs informando o botToken e signingSecret.');
         expect(result.response).not.toContain('RESUMO EXECUTIVO DE SESSÃO');

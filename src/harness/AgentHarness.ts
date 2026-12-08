@@ -150,6 +150,10 @@ export class AgentHarness implements IAgentHarness {
 
                 log.info('Iniciando execução do Agent Harness.');
 
+                const resolvedSystemInstructions = input.agent?.systemInstructions ?? input.systemInstructions;
+                const resolvedTools = (input.agent?.tools ?? input.tools) as any[] | undefined;
+                const resolvedMetadata = input.agent?.metadata ?? input.metadata;
+
                 const run = new AgentRun(
                     runId,
                     input.tenantId,
@@ -164,16 +168,29 @@ export class AgentHarness implements IAgentHarness {
                     input.sessionId
                 );
                 run.userMessage = input.userMessage;
-                if (input.playbookIds && input.playbookIds.length > 0) {
-                    run.playbookIds = [...input.playbookIds];
+                const rawPlaybookIds = resolvedMetadata?.playbookIds;
+                if (Array.isArray(rawPlaybookIds) && rawPlaybookIds.length > 0) {
+                    run.playbookIds = rawPlaybookIds.filter((id): id is string => typeof id === 'string');
                 }
 
                 let finalResponseText = '';
-                let status: 'completed' | 'failed' | 'max_iterations' = 'completed';
+                let status: 'completed' | 'failed' | 'max_iterations' | 'cancelled' | 'timeout' = 'completed';
 
                 let timeoutTriggered = false;
+                let cancelledTriggered = Boolean(input.signal?.aborted);
                 let gracefulDrainExecuted = false;
                 const abortController = new AbortController();
+                if (cancelledTriggered) {
+                    abortController.abort();
+                }
+
+                const onExternalAbort = () => {
+                    cancelledTriggered = true;
+                    abortController.abort();
+                    log.warn('Execução do AgentHarness cancelada via AbortSignal.');
+                };
+                input.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
                 const globalTimeoutTimer = setTimeout(() => {
                     timeoutTriggered = true;
                     abortController.abort();
@@ -181,20 +198,33 @@ export class AgentHarness implements IAgentHarness {
                 }, this.executionPolicy.maxRunTimeMs);
 
                 const generateLlmWithTimeout = async (ctx: any, tools?: any[], customTimeoutMs?: number) => {
+                    if (cancelledTriggered || input.signal?.aborted) {
+                        cancelledTriggered = true;
+                        throw new Error('Execução cancelada via AbortSignal.');
+                    }
                     let timer: NodeJS.Timeout | undefined;
+                    let abortListener: (() => void) | undefined;
                     const timeoutMs = customTimeoutMs !== undefined ? customTimeoutMs : this.executionPolicy.llmTimeoutMs;
                     const timeoutPromise = new Promise<never>((_, reject) => {
                         timer = setTimeout(() => {
                             reject(new Error(`Timeout de ${timeoutMs}ms no LLM`));
                         }, timeoutMs);
                     });
+                    const abortPromise = new Promise<never>((_, reject) => {
+                        abortListener = () => reject(new Error('Execução cancelada via AbortSignal.'));
+                        input.signal?.addEventListener('abort', abortListener, { once: true });
+                    });
 
                     const callStartTime = Date.now();
                     try {
-                        const response = await Promise.race([
+                        const races: Promise<any>[] = [
                             input.llmProvider.generateResponse(ctx, tools),
                             timeoutPromise,
-                        ]);
+                        ];
+                        if (input.signal) {
+                            races.push(abortPromise);
+                        }
+                        const response = await Promise.race(races);
                         const latencyMs = Date.now() - callStartTime;
 
                         const provider = input.llmProvider.providerName || 'unknown';
@@ -229,6 +259,9 @@ export class AgentHarness implements IAgentHarness {
                         return response;
                     } finally {
                         if (timer) clearTimeout(timer);
+                        if (abortListener && input.signal) {
+                            input.signal.removeEventListener('abort', abortListener);
+                        }
                     }
                 };
 
@@ -244,6 +277,40 @@ export class AgentHarness implements IAgentHarness {
                 };
 
                 try {
+                    if (cancelledTriggered) {
+                        const durationMs = Date.now() - startTime;
+                        status = 'cancelled';
+                        finalResponseText = 'Execução cancelada pelo chamador.';
+                        run.finalResponse = finalResponseText;
+                        run.finish('cancelled');
+                        rootSpan.setAttribute('agent.status', 'cancelled');
+
+                        if (this.agentRunRepository) {
+                            await this.agentRunRepository.save(run).catch(err => {
+                                log.error({ err, runId }, 'Erro ao persistir AgentRun cancelado.');
+                            });
+                        }
+
+                        agentRunsTotal.inc({ tenantId: input.tenantId, status: 'cancelled' });
+                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: 'cancelled' }, durationMs / 1000);
+
+                        return {
+                            runId,
+                            response: finalResponseText,
+                            iterations: run.iterations,
+                            toolCalls: run.toolCalls,
+                            status: 'cancelled',
+                            durationMs,
+                            metadata: resolvedMetadata,
+                            tokens: {
+                                inputTokens: run.totalInputTokens,
+                                outputTokens: run.totalOutputTokens,
+                                totalTokens: run.totalTokens,
+                                costUsd: run.costUsd,
+                            },
+                        };
+                    }
+
                     // 1. Recuperação de Memórias de Longo Prazo e Semântica (Fase 4 & 6)
                     let relevantMemories: Memory[] = [];
                     if (this.memoryRepository && input.userMessage) {
@@ -310,7 +377,7 @@ export class AgentHarness implements IAgentHarness {
                             return this.contextAssembler.assemble(input.context, {
                                 maxTokens: this.executionPolicy.maxContextTokens,
                                 memories: relevantMemories,
-                                systemInstructions: input.systemInstructions,
+                                systemInstructions: resolvedSystemInstructions,
                             });
                         }
                     );
@@ -324,7 +391,7 @@ export class AgentHarness implements IAgentHarness {
 
                     // Fallback imediato se o Circuit Breaker do MCP já estiver aberto antes da chamada
                     const cbInitiallyOpen = isCircuitBreakerOpen(input.mcpClient);
-                    const initialTools = cbInitiallyOpen ? [] : input.tools;
+                    const initialTools = cbInitiallyOpen ? [] : resolvedTools;
 
                     if (cbInitiallyOpen) {
                         log.warn('Circuit Breaker do MCP está aberto. Ignorando ferramentas e respondendo com LLM puro.');
@@ -356,7 +423,8 @@ export class AgentHarness implements IAgentHarness {
                     while (
                         currentDecision.type === 'tool_call' &&
                         this.executionPolicy.shouldContinue(iteration) &&
-                        !timeoutTriggered
+                        !timeoutTriggered &&
+                        !cancelledTriggered
                     ) {
                         const elapsedMs = Date.now() - startTime;
                         const remainingMs = this.executionPolicy.maxRunTimeMs - elapsedMs;
@@ -535,7 +603,7 @@ export class AgentHarness implements IAgentHarness {
                             new Message(crypto.randomUUID(), 'system', sanitizedToolOutput)
                         );
 
-                        if (timeoutTriggered) {
+                        if (timeoutTriggered || cancelledTriggered) {
                             break;
                         }
 
@@ -590,15 +658,19 @@ export class AgentHarness implements IAgentHarness {
                                         'agent.iteration': iteration,
                                     },
                                 },
-                                async () => generateLlmWithTimeout(assembledContext, input.tools)
+                                async () => generateLlmWithTimeout(assembledContext, resolvedTools)
                             );
                         }
                     }
 
-                    // 4. Resolução da resposta final, timeout global ou fallback de iterações
-                    if (timeoutTriggered && !gracefulDrainExecuted) {
+                    // 4. Resolução da resposta final, cancelamento, timeout global ou fallback de iterações
+                    if (cancelledTriggered) {
+                        log.warn('Execução do AgentHarness cancelada via AbortSignal.');
+                        status = 'cancelled';
+                        finalResponseText = finalResponseText || 'Execução cancelada pelo chamador.';
+                    } else if (timeoutTriggered && !gracefulDrainExecuted) {
                         log.warn('Execução do AgentHarness abortada por atingir timeout global.');
-                        status = 'failed';
+                        status = 'timeout';
                         finalResponseText = finalResponseText || 'Tempo limite de execução atingido. A operação foi interrompida.';
                     } else if (finalResponseText) {
                         // já definido pelo fallback de circuit breaker, detector de loop ou graceful drain
@@ -717,7 +789,7 @@ export class AgentHarness implements IAgentHarness {
                         toolCalls: run.toolCalls,
                         status,
                         durationMs,
-                        playbookIds: input.playbookIds,
+                        metadata: resolvedMetadata,
                         tokens: {
                             inputTokens: run.totalInputTokens,
                             outputTokens: run.totalOutputTokens,
@@ -728,6 +800,38 @@ export class AgentHarness implements IAgentHarness {
                 } catch (error: any) {
                     const durationMs = Date.now() - startTime;
                     const errorMessage = error?.message ?? String(error);
+                    if (cancelledTriggered) {
+                        run.finish('cancelled');
+                        rootSpan.setAttribute('agent.status', 'cancelled');
+
+                        if (this.agentRunRepository) {
+                            await this.agentRunRepository.save(run).catch(err => {
+                                log.error({ err, runId }, 'Erro ao persistir AgentRun cancelado.');
+                            });
+                        }
+
+                        log.warn({ durationMs }, 'Execução do Agent Harness cancelada via AbortSignal.');
+
+                        agentRunsTotal.inc({ tenantId: input.tenantId, status: 'cancelled' });
+                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: 'cancelled' }, durationMs / 1000);
+
+                        return {
+                            runId,
+                            response: 'Execução cancelada pelo chamador.',
+                            iterations: run.iterations,
+                            toolCalls: run.toolCalls,
+                            status: 'cancelled',
+                            durationMs,
+                            metadata: resolvedMetadata,
+                            tokens: {
+                                inputTokens: run.totalInputTokens,
+                                outputTokens: run.totalOutputTokens,
+                                totalTokens: run.totalTokens,
+                                costUsd: run.costUsd,
+                            },
+                        };
+                    }
+
                     run.finish('failed', errorMessage);
                     rootSpan.setAttribute('agent.status', 'failed');
                     rootSpan.setAttribute('agent.error', errorMessage);
@@ -752,6 +856,7 @@ export class AgentHarness implements IAgentHarness {
                         status: 'failed',
                         durationMs,
                         error: errorMessage,
+                        metadata: resolvedMetadata,
                         tokens: {
                             inputTokens: run.totalInputTokens,
                             outputTokens: run.totalOutputTokens,
@@ -761,6 +866,7 @@ export class AgentHarness implements IAgentHarness {
                     };
                 } finally {
                     clearTimeout(globalTimeoutTimer);
+                    input.signal?.removeEventListener('abort', onExternalAbort);
                 }
             }
         );

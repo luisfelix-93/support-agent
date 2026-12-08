@@ -128,6 +128,7 @@ Esgotamento completo do pool de conexões (100/100) provocado por uma consulta s
             agentRunRepository
         );
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -136,9 +137,12 @@ Esgotamento completo do pool de conexões (100/100) provocado por uma consulta s
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
@@ -146,9 +150,9 @@ Esgotamento completo do pool de conexões (100/100) provocado por uma consulta s
         expect(result.toolCalls).toHaveLength(2);
         expect(result.toolCalls[0].toolName).toBe('query_db_metrics');
         expect(result.toolCalls[1].toolName).toBe('query_slow_queries');
-        expect(result.playbookIds).toEqual(['database']);
+        expect(result.metadata?.playbookIds).toEqual(['database']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.serviceName).toBe('postgres-prod');
         expect(extractedSummary!.rootCauseHypothesis).toContain('Esgotamento completo do pool de conexões');
