@@ -60,10 +60,10 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - remover acoplamento de Memory 2.0 do AgentHarness tornando-o executor puro`)
 
 ### Sub-Fase 2C: Enxugamento de `ProcessAgentResponseUseCase` e atualização do `container.ts`
-- [ ] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`
-- [ ] Atualizar `src/config/container.ts` exportando `agentOrchestrator` e injetando-o em `ProcessAgentResponseUse`
-- [ ] Atualizar `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/HybridSessionLifecycle.integration.test.ts`
-- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
+- [x] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`
+- [x] Atualizar `src/config/container.ts` exportando `agentOrchestrator` e injetando-o em `ProcessAgentResponseUse`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/HybridSessionLifecycle.integration.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - delegar resolucao do ProcessAgentResponseUseCase para AgentOrchestrator e atualizar container`)
 
 ### Sub-Fase 2D: Testes Arquiteturais de Fronteira & Fechamento da Fase 2
 - [ ] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
