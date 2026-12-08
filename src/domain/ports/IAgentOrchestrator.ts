@@ -5,6 +5,8 @@ import type { AgentRunResult } from "./IAgentHarness.js";
 import type { SessionSummary } from "../workflows/SessionSummary.js";
 
 export interface AgentOrchestrationInput {
+    correlationId?: string;
+    runId?: string;
     tenantId: string;
     workspaceId: string;
     threadId: string;
@@ -17,6 +19,7 @@ export interface AgentOrchestrationInput {
 }
 
 export interface AgentOrchestrationResult {
+    correlationId: string;
     runResult: AgentRunResult;
     responseText: string;
     hadSummary: boolean;

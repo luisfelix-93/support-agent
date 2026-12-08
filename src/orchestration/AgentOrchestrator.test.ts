@@ -91,13 +91,16 @@ describe('AgentOrchestrator', () => {
             domains: ['observability', 'logs'],
             playbookIds: ['api-error'],
         });
-        expect(memoryCoordinator.prepareContext).toHaveBeenCalledWith({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            userMessage: 'Erro 500 na API',
-            context: rawContext,
-            systemInstructions: 'DIRETRIZ SRE API',
-        });
+        expect(memoryCoordinator.prepareContext).toHaveBeenCalledWith(
+            expect.objectContaining({
+                correlationId: expect.any(String),
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                userMessage: 'Erro 500 na API',
+                context: rawContext,
+                systemInstructions: 'DIRETRIZ SRE API',
+            })
+        );
         expect(harness.run).toHaveBeenCalledWith(
             expect.objectContaining({
                 tenantId: 'tenant-1',
@@ -168,5 +171,42 @@ describe('AgentOrchestrator', () => {
         expect(result.hadSummary).toBe(false);
         expect(result.extractedSummary).toBeNull();
         expect(result.playbookIds).toBeUndefined();
+    });
+
+    it('deve propagar correlationId e runId explícitos para MemoryContextCoordinator e AgentHarness', async () => {
+        const { harness, llmProvider, mcpClient } = makeMocks();
+        const assembledCtx = new ChatContext('thread-corr', 'ws-1');
+        const memoryCoordinator: any = {
+            prepareContext: vi.fn().mockResolvedValue({
+                assembledContext: assembledCtx,
+                memoriesInjected: 0,
+                contextUtilization: 0,
+            }),
+            persistTurnMemory: vi.fn().mockResolvedValue(undefined),
+        };
+
+        const orchestrator = new AgentOrchestrator(harness, memoryCoordinator);
+        const result = await orchestrator.resolve({
+            correlationId: 'corr-xyz-123',
+            runId: 'run-xyz-456',
+            tenantId: 'tenant-1',
+            workspaceId: 'ws-1',
+            threadId: 'thread-corr',
+            userMessage: 'Testar correlação',
+            context: new ChatContext('thread-corr', 'ws-1'),
+            llmProvider,
+            mcpClient,
+        });
+
+        expect(result.correlationId).toBe('corr-xyz-123');
+        expect(memoryCoordinator.prepareContext).toHaveBeenCalledWith(
+            expect.objectContaining({ correlationId: 'corr-xyz-123' })
+        );
+        expect(harness.run).toHaveBeenCalledWith(
+            expect.objectContaining({
+                correlationId: 'corr-xyz-123',
+                runId: 'run-xyz-456',
+            })
+        );
     });
 });

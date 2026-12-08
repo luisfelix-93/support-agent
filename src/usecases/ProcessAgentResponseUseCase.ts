@@ -44,9 +44,11 @@ export class ProcessAgentResponseUse {
         threadId: string,
         userText: string,
         chatProvider: IChatProvider,
-        expectedWorkspaceId?: string
+        expectedWorkspaceId?: string,
+        correlationId?: string
     ): Promise<void> {
         let mcpClient: IMCPClient | null = null;
+        const effectiveCorrelationId = correlationId ?? crypto.randomUUID();
         try {
             // 0. Descobre a qual Tenant esse espaço de chat pertence
             let workspaceId: string;
@@ -252,6 +254,7 @@ export class ProcessAgentResponseUse {
             }
 
             const orchestrationResult = await this.orchestrator.resolve({
+                correlationId: effectiveCorrelationId,
                 tenantId: tenant.workspaceId,
                 workspaceId,
                 threadId,

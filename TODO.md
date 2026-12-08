@@ -85,10 +85,10 @@
 - [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - padronizar contratos AgentMessage, ToolDefinition, AgentExecutionRequest e AgentExecutionResult`)
 
 ### Sub-Fase 3B: Propagação de `correlationId` / `runId` e Associação de `callId`
-- [ ] Atualizar `src/domain/ports/IAgentOrchestrator.ts`, `src/orchestration/MemoryContextCoordinator.ts`, `src/orchestration/AgentOrchestrator.ts` e `src/usecases/ProcessAgentResponseUseCase.ts` para gerar e propagar `correlationId` e `runId`
-- [ ] Atualizar `src/harness/AgentHarness.ts` para propagar `correlationId`/`runId`, gerar `callId` + `iteration` por tool call e preencher `partial` e `messages`
-- [ ] Adicionar testes unitários em `src/harness/AgentHarness.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
-- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
+- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts`, `src/orchestration/MemoryContextCoordinator.ts`, `src/orchestration/AgentOrchestrator.ts` e `src/usecases/ProcessAgentResponseUseCase.ts` para gerar e propagar `correlationId` e `runId`
+- [x] Atualizar `src/harness/AgentHarness.ts` para propagar `correlationId`/`runId`, gerar `callId` + `iteration` por tool call e preencher `partial` e `messages`
+- [x] Adicionar testes unitários em `src/harness/AgentHarness.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - propagar correlationId e runId ponta a ponta com associacao de callId nas tool calls`)
 
 ### Sub-Fase 3C: Separação de Mensagens Técnicas LLM e Evidências de Domínio (`EvidenceLedger`)
 - [ ] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos

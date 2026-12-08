@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import type {
     IAgentOrchestrator,
     AgentOrchestrationInput,
@@ -20,9 +21,17 @@ export class AgentOrchestrator implements IAgentOrchestrator {
     ) {}
 
     async resolve(input: AgentOrchestrationInput): Promise<AgentOrchestrationResult> {
+        const correlationId = input.correlationId ?? crypto.randomUUID();
+        const runId = input.runId ?? crypto.randomUUID();
+
         if (input.signal?.aborted) {
-            const runResult = await this.harness.run(input);
+            const runResult = await this.harness.run({
+                ...input,
+                runId,
+                correlationId,
+            });
             return {
+                correlationId,
                 runResult,
                 responseText: runResult.response,
                 hadSummary: false,
@@ -58,6 +67,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
 
         if (this.memoryCoordinator) {
             const prepared = await this.memoryCoordinator.prepareContext({
+                correlationId,
                 tenantId: input.tenantId,
                 workspaceId: input.workspaceId,
                 userMessage: input.userMessage,
@@ -87,6 +97,8 @@ export class AgentOrchestrator implements IAgentOrchestrator {
 
         // 5. Execução pura no AgentHarness
         const runResult = await this.harness.run({
+            runId,
+            correlationId,
             tenantId: input.tenantId,
             workspaceId: input.workspaceId,
             threadId: input.threadId,
@@ -139,6 +151,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
         }
 
         return {
+            correlationId,
             runResult,
             responseText,
             hadSummary,
