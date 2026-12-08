@@ -24,7 +24,7 @@ function isFailedOrBlockedResult(record: ToolCallRecord): boolean {
     }
     if (typeof record.result === 'object' && !Array.isArray(record.result)) {
         const obj = record.result as Record<string, unknown>;
-        if (obj.blocked === true) {
+        if (obj.blocked === true || obj.isError === true) {
             return true;
         }
         if (typeof obj.error === 'string' && obj.error.trim() !== '') {
