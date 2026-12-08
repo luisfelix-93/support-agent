@@ -9,6 +9,7 @@ import type { ToolFilterOptions } from "../domain/ports/IMCPClient.js";
 import type { InvestigationEngine } from "../domain/workflows/InvestigationEngine.js";
 import type { SessionSummary } from "../domain/workflows/SessionSummary.js";
 import type { MemoryContextCoordinator } from "./MemoryContextCoordinator.js";
+import { ToolEvidenceExtractor } from "./ToolEvidenceExtractor.js";
 import { logger } from "../config/logger.js";
 
 const log = logger.child({ module: 'AgentOrchestrator' });
@@ -17,7 +18,8 @@ export class AgentOrchestrator implements IAgentOrchestrator {
     constructor(
         private readonly harness: IAgentHarness,
         private readonly memoryCoordinator?: MemoryContextCoordinator,
-        private readonly investigationEngine?: InvestigationEngine
+        private readonly investigationEngine?: InvestigationEngine,
+        private readonly evidenceExtractor: ToolEvidenceExtractor = new ToolEvidenceExtractor()
     ) {}
 
     async resolve(input: AgentOrchestrationInput): Promise<AgentOrchestrationResult> {
@@ -127,7 +129,12 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             });
         }
 
-        // 7. Pós-processamento de domínio (SessionSummary)
+        // 7. Extração de evidências de domínio a partir das tool calls bem-sucedidas
+        if (input.evidenceLedger && runResult.toolCalls.length > 0) {
+            this.evidenceExtractor.extractToLedger(runResult.toolCalls, input.evidenceLedger);
+        }
+
+        // 8. Pós-processamento de domínio (SessionSummary)
         let responseText = runResult.response;
         let hadSummary = false;
         let extractedSummary: SessionSummary | null = null;

@@ -6,6 +6,7 @@ import type { IMCPClient } from '../domain/ports/IMCPClient.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { Message } from '../domain/Message.js';
 import { SessionSummary } from '../domain/workflows/SessionSummary.js';
+import { EvidenceLedger } from '../domain/workflows/EvidenceLedger.js';
 
 describe('AgentOrchestrator', () => {
     const makeMocks = () => {
@@ -208,5 +209,58 @@ describe('AgentOrchestrator', () => {
                 runId: 'run-xyz-456',
             })
         );
+    });
+
+    it('deve registrar evidências no EvidenceLedger apenas de tool calls bem-sucedidas sem acoplar o AgentHarness', async () => {
+        const harness: IAgentHarness = {
+            run: vi.fn().mockResolvedValue({
+                runId: 'run-ev-1',
+                correlationId: 'corr-ev-1',
+                response: 'Análise concluída.',
+                iterations: 2,
+                toolCalls: [
+                    {
+                        callId: 'c1',
+                        iteration: 1,
+                        toolName: 'loki_query_logs',
+                        result: { message: 'HTTP 500 detected' },
+                    },
+                    {
+                        callId: 'c2',
+                        iteration: 2,
+                        toolName: 'prometheus_query',
+                        result: { error: 'Timeout' },
+                        error: 'Timeout',
+                    },
+                ],
+                status: 'completed',
+                durationMs: 30,
+            } satisfies AgentRunResult),
+        };
+
+        const ledger = new EvidenceLedger();
+        const orchestrator = new AgentOrchestrator(harness);
+
+        await orchestrator.resolve({
+            tenantId: 'tenant-1',
+            workspaceId: 'ws-1',
+            threadId: 'thread-ev',
+            userMessage: 'Investigar erro 500',
+            context: new ChatContext('thread-ev', 'ws-1'),
+            llmProvider: { generateResponse: vi.fn() },
+            mcpClient: {
+                connect: vi.fn(),
+                isConnected: vi.fn().mockReturnValue(true),
+                listTools: vi.fn().mockResolvedValue({ tools: [] }),
+                executeTool: vi.fn(),
+                close: vi.fn(),
+            },
+            evidenceLedger: ledger,
+        });
+
+        expect(ledger.getLogs()).toHaveLength(1);
+        expect(ledger.getMetrics()).toHaveLength(0);
+        const harnessArg = vi.mocked(harness.run).mock.calls[0][0] as any;
+        expect(harnessArg.evidenceLedger).toBeUndefined();
     });
 });

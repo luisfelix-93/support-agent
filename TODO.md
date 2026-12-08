@@ -91,10 +91,10 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - propagar correlationId e runId ponta a ponta com associacao de callId nas tool calls`)
 
 ### Sub-Fase 3C: Separação de Mensagens Técnicas LLM e Evidências de Domínio (`EvidenceLedger`)
-- [ ] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos
-- [ ] Integrar `evidenceLedger?: EvidenceLedger` em `IAgentOrchestrator`, `AgentOrchestrator` e `ProcessAgentResponseUseCase`
-- [ ] Criar `src/orchestration/ToolEvidenceExtractor.test.ts` e adicionar cobertura em `AgentOrchestrator.test.ts`
-- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos
+- [x] Integrar `evidenceLedger?: EvidenceLedger` em `IAgentOrchestrator`, `AgentOrchestrator` e `ProcessAgentResponseUseCase`
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.test.ts` e adicionar cobertura em `AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - separar mensagens tecnicas LLM de evidencias de dominio com ToolEvidenceExtractor`)
 
 ### Sub-Fase 3D: Validação de Fronteira de Contratos & Fechamento da Fase 3
 - [ ] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`

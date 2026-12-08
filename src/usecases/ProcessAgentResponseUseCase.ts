@@ -263,6 +263,7 @@ export class ProcessAgentResponseUse {
                 context,
                 llmProvider,
                 mcpClient,
+                evidenceLedger: session?.evidenceLedger,
             });
 
             // Registra os tokens consumidos pelo turno na sessão ativa
