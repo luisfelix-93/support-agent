@@ -11,7 +11,7 @@
 ## Fase 1 — Limpeza Incremental de Fronteiras (`feature/harness-phase-1-boundaries`)
 
 **Branch:** `feature/harness-phase-1-boundaries` (base: `feature/harness-separation`)  
-**Status:** Em Andamento 🔄
+**Status:** Concluída ✅
 
 ### Sub-Fase 1A: Limpeza de `IAgentHarness`, `AgentDefinition` e `AbortSignal`
 - [x] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
@@ -35,8 +35,8 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - mover InvestigationEngine de src/harness para src/domain/workflows`)
 
 ### Sub-Fase 1D: Teste Arquitetural de Fronteira & Fechamento da Fase 1
-- [ ] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`
-- [ ] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`AAAAmmDD - ...`)
+- [x] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - adicionar teste arquitetural de fronteira do AgentHarness e concluir Fase 1`)
 
 ---
 
