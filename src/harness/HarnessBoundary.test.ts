@@ -89,4 +89,12 @@ describe('AgentHarness Architectural Boundaries', () => {
             }
         }
     });
+
+    it('src/domain/contracts/AgentContracts.ts não deve depender de workflows/ ou infrastructure/', () => {
+        const contractsFile = path.resolve(process.cwd(), 'src', 'domain', 'contracts', 'AgentContracts.ts');
+        const content = fs.readFileSync(contractsFile, 'utf-8');
+
+        expect(content).not.toMatch(/workflows\//);
+        expect(content).not.toMatch(/infrastructure\//);
+    });
 });

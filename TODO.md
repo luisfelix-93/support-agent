@@ -75,7 +75,7 @@
 
 **Branch:** `feature/harness-phase-3-contracts` (base: `feature/harness-separation`)  
 **Depende de:** Fase 2  
-**Status:** Em Andamento 🔄
+**Status:** Concluída ✅
 
 ### Sub-Fase 3A: Padronização de Contratos (`AgentContracts.ts` e `IAgentHarness.ts`)
 - [x] Criar `src/domain/contracts/AgentContracts.ts` com `AgentMessage`, `ToolDefinition`, `AgentExecutionContext` e helpers de serialização/normalização
@@ -97,8 +97,8 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - separar mensagens tecnicas LLM de evidencias de dominio com ToolEvidenceExtractor`)
 
 ### Sub-Fase 3D: Validação de Fronteira de Contratos & Fechamento da Fase 3
-- [ ] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`
-- [ ] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`AAAAmmDD - ...`)
+- [x] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteira de contratos padronizados e concluir Fase 3`)
 
 ---
 
