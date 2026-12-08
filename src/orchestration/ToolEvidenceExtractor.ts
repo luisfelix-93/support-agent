@@ -61,7 +61,10 @@ export class ToolEvidenceExtractor {
                 continue;
             }
 
-            if (baseName.includes('metric') || baseName.includes('prometheus')) {
+            if (
+                (baseName.includes('metric') || baseName.includes('prometheus')) &&
+                !['db', 'postgres', 'sql', 'slow_quer', 'connection_pool'].some(keyword => baseName.includes(keyword))
+            ) {
                 const query = typeof args.query === 'string' ? args.query : tc.toolName;
                 ledger.addMetric({
                     query,
