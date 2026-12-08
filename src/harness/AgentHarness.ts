@@ -745,27 +745,32 @@ export class AgentHarness implements IAgentHarness {
                 } catch (error: any) {
                     const durationMs = Date.now() - startTime;
                     const errorMessage = error?.message ?? String(error);
-                    if (cancelledTriggered) {
-                        run.finish('cancelled');
-                        rootSpan.setAttribute('agent.status', 'cancelled');
+                    if (cancelledTriggered || (timeoutTriggered && !gracefulDrainExecuted)) {
+                        const terminalStatus = cancelledTriggered ? 'cancelled' : 'timeout';
+                        const terminalResponse = cancelledTriggered
+                            ? 'Execução cancelada pelo chamador.'
+                            : 'Tempo limite de execução atingido. A operação foi interrompida.';
+                        run.finalResponse = terminalResponse;
+                        run.finish(terminalStatus);
+                        rootSpan.setAttribute('agent.status', terminalStatus);
 
                         if (this.agentRunRepository) {
                             await this.agentRunRepository.save(run).catch(err => {
-                                log.error({ err, runId }, 'Erro ao persistir AgentRun cancelado.');
+                                log.error({ err, runId }, 'Erro ao persistir AgentRun interrompido.');
                             });
                         }
 
-                        log.warn({ durationMs }, 'Execução do Agent Harness cancelada via AbortSignal.');
+                        log.warn({ durationMs, status: terminalStatus }, 'Execução do Agent Harness interrompida.');
 
-                        agentRunsTotal.inc({ tenantId: input.tenantId, status: 'cancelled' });
-                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: 'cancelled' }, durationMs / 1000);
+                        agentRunsTotal.inc({ tenantId: input.tenantId, status: terminalStatus });
+                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: terminalStatus }, durationMs / 1000);
 
                         return {
                             runId,
-                            response: 'Execução cancelada pelo chamador.',
+                            response: terminalResponse,
                             iterations: run.iterations,
                             toolCalls: run.toolCalls,
-                            status: 'cancelled',
+                            status: terminalStatus,
                             durationMs,
                             metadata: resolvedMetadata,
                             tokens: {
