@@ -20,6 +20,16 @@ export class AgentOrchestrator implements IAgentOrchestrator {
     ) {}
 
     async resolve(input: AgentOrchestrationInput): Promise<AgentOrchestrationResult> {
+        if (input.signal?.aborted) {
+            const runResult = await this.harness.run(input);
+            return {
+                runResult,
+                responseText: runResult.response,
+                hadSummary: false,
+                extractedSummary: null,
+            };
+        }
+
         // 1. Avaliação de Playbooks investigativos
         const investigationPlan = this.investigationEngine?.evaluate(input.userMessage, input.context) ?? null;
 
