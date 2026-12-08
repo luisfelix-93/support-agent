@@ -1,129 +1,97 @@
-# TODO — Fase 12: Webhook e Polling para Chat na Plataforma Web
+# TODO — Fase 13 (Roadmap 6.5): Separação Execução vs. Resolução (`AgentHarness`)
 
-> Checklist operacional de implementação para acompanhamento contínuo da Fase 12 (Web Chat Webhook & Polling REST).  
+> Checklist operacional de implementação para a refatoração arquitetural do `AgentHarness` (separação entre execução técnica e resolução de domínio).  
 > Marque `[x]` conforme cada item for concluído.  
-> Plano de referência: [web-chat-webhook.md](docs/web-chat-webhook.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
-> Fase anterior: [Fase 11 Concluída](docs/release-notes-harness-timeout-mitigation.md)  
+> Roadmap estratégico: [roadmap.md](roadmap.md) | Roadmap técnico: [docs/roadmap.md](docs/roadmap.md)  
+> **Branch intermediária:** `feature/harness-separation` (PRs nesta branch executam apenas a suíte de testes no CI)  
+> **Fase anterior:** Fase 12 — Webhook e Polling para Chat na Plataforma Web (Concluída ✅)
 
 ---
 
-## Tarefa 1 (T1): Contrato `IQueueService`, `WebChatAdapter` e `ChatProviderFactory`
+## Fase 1 — Limpeza Incremental de Fronteiras (`feature/harness-phase-1-boundaries`)
 
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `backend-specialist`  
-**Status:** Concluída ✅  
+**Branch:** `feature/harness-phase-1-boundaries` (base: `feature/harness-separation`)  
+**Status:** Em Andamento 🔄
 
-### Implementação
-- [x] Atualizar `src/domain/ports/IQueueService.ts` para aceitar `'google' | 'slack' | 'web'` em `dispatchMessageProcessing`
-- [x] Atualizar assinatura de `source` em `src/infrastructure/queue/BullMQAdapter.ts` (`QStashAdapter.ts` já estava depreciado/vazio)
-- [x] Criar `src/infrastructure/chat/WebChatAdapter.ts` implementando `IChatProvider` com persistência defensiva e deduplicação no `ChatRepository`
-- [x] Criar testes unitários em `src/infrastructure/chat/WebChatAdapter.test.ts`
-- [x] Atualizar `src/infrastructure/chat/ChatProviderFactory.ts` para suportar `source === 'web'` normalizando prefixo `web:`
-- [x] Atualizar testes unitários em `src/infrastructure/chat/ChatProviderFactory.test.ts`
+### Sub-Fase 1A: Limpeza de `IAgentHarness`, `AgentDefinition` e `AbortSignal`
+- [ ] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
+- [ ] Remover `EvidenceLedger` e `playbookIds` de `src/domain/ports/IAgentHarness.ts` e introduzir `AgentDefinition`, `signal?: AbortSignal` e `metadata?: Record<string, unknown>`
+- [ ] Atualizar `src/harness/AgentHarness.ts` para resolver `input.agent` (`AgentDefinition`), tratar `AbortSignal` (`cancelled`) e distinguir `timeout` sem `gracefulDrainExecuted`
+- [ ] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para passar `agent: AgentDefinition` ao `harness.run(...)`
+- [ ] Atualizar/adicionar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/AgentHarness.test.ts`
+- [ ] Validar `npm run build` e `npm run test:unit` e commitar (`AAAAmmDD - ...`)
 
-### Verificação
-- [x] `npx vitest run src/infrastructure/chat/WebChatAdapter.test.ts src/infrastructure/chat/ChatProviderFactory.test.ts src/infrastructure/queue/BullMQAdapter.test.ts` aprovado (3 arquivos, 14 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+### Sub-Fase 1B: Extração de `getToolTargetKey` para estratégia injetável
+- [ ] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`
+- [ ] Criar `src/harness/DefaultToolDeduplicationStrategy.ts` (sem chaves hardcoded de domínio/infra)
+- [ ] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.ts` movendo as heurísticas de `getToolTargetKey`
+- [ ] Atualizar `src/harness/AgentHarness.ts` e `src/config/container.ts` para injetar `IToolDeduplicationStrategy`
+- [ ] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.test.ts` e atualizar `src/harness/AgentHarness.test.ts`
+- [ ] Validar `npm run build` e `npm run test:unit` e commitar (`AAAAmmDD - ...`)
 
----
+### Sub-Fase 1C: Movimentação de `InvestigationEngine` para `src/domain/workflows/`
+- [ ] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`
+- [ ] Atualizar imports em `src/config/container.ts`, `src/usecases/ProcessAgentResponseUseCase.ts` e suítes de teste
+- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
 
-## Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
-
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `backend-specialist`  
-**Depende de:** T1  
-**Status:** Concluída ✅  
-
-### Implementação
-- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para extrair `workspaceId` direto quando `spaceId` iniciar com `web:`, mantendo guards cross-tenant e `tenant.isActive`
-- [x] Atualizar `src/services/SessionTimeoutSweeper.ts` para reconhecer `threadId` com prefixo `web:` como canal `'web'` e evitar duplicação ao persistir no `ChatRepository`
-- [x] Atualizar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/services/SessionTimeoutSweeper.test.ts`
-
-### Verificação
-- [x] `npm test -- src/usecases/ProcessAgentResponseUseCase.test.ts src/services/SessionTimeoutSweeper.test.ts` aprovado (2 arquivos, 39 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+### Sub-Fase 1D: Teste Arquitetural de Fronteira & Fechamento da Fase 1
+- [ ] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`
+- [ ] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`AAAAmmDD - ...`)
 
 ---
 
-## Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
+## Fase 2 — Extração da Camada `AgentOrchestration` (`feature/harness-phase-2-orchestration`)
 
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `backend-specialist`  
-**Depende de:** T1, T2  
-**Status:** Concluída ✅  
+**Branch:** `feature/harness-phase-2-orchestration` (base: `feature/harness-separation`)  
+**Depende de:** Fase 1  
+**Status:** Pendente ⏳
 
-### Implementação
-- [x] Criar `src/controllers/WebChatController.ts`:
-  - [x] `sendMessage`: validar JWT/workspaceId, validar `text`, verificar idempotência (`x-idempotency-key`), gerar/reutilizar `threadId` (`web:<uuid>`) e despachar para `IQueueService` retornando `202`
-  - [x] `getMessages`: validar JWT/workspaceId, ler `ChatRepository`, filtrar estritamente `role === 'user' || role === 'assistant'` (ocultando `system`) e suportar `?after=` e `?since=`
-- [x] Criar testes unitários em `src/controllers/WebChatController.test.ts`
-
-### Verificação
-- [x] `npm test -- src/controllers/WebChatController.test.ts` aprovado (1 arquivo, 15 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+- [ ] Criar camada `AgentOrchestration` (`InvestigationOrchestrator` ou equivalente)
+- [ ] Mover orquestração de Memory 2.0 (`IMemoryRepository`, `IMemoryReranker`, `IContextAssembler`, `IShortTermMemory`, `dispatchMemoryPromotion`) para fora de `AgentHarness.ts`
+- [ ] Mover filtragem de ferramentas (`ToolFilterOptions`), montagem de `AgentDefinition`, `EvidenceLedger` e pós-processamento (`SessionSummary`, `ClosureIntentDetector`) para `AgentOrchestration`
+- [ ] Enxugar `ProcessAgentResponseUseCase` para atuar apenas na fronteira de aplicação (tenant, workspace, sessão, `IChatProvider`)
+- [ ] Atualizar `src/config/container.ts` e suítes de testes unitários/integração
 
 ---
 
-## Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
+## Fase 3 — Padronização de Contratos, Contexto e Observabilidade (`feature/harness-phase-3-contracts`)
 
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `backend-specialist`  
-**Depende de:** T3  
-**Status:** Concluída ✅  
+**Branch:** `feature/harness-phase-3-contracts` (base: `feature/harness-separation`)  
+**Depende de:** Fase 2  
+**Status:** Pendente ⏳
 
-### Implementação
-- [x] Criar `src/api/webChatRouter.ts` com rotas protegidas por `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
-- [x] Atualizar `src/config/container.ts` passando `chatRepository` ao `ChatProviderFactory` e exportando `webChatController`
-- [x] Montar `webChatRouter` sob `/api` em `src/app.ts`
-
-### Verificação
-- [x] `npm run build` compila com 0 erros TypeScript strict
-- [x] `npm run test:unit` aprovado sem regressões (86 arquivos, 747 testes)
+- [ ] Padronizar `AgentMessage`, `ToolDefinition`, `AgentExecutionRequest` e `AgentExecutionResult`
+- [ ] Garantir propagação consistente de `correlationId` / `runId` entre `ProcessAgentResponseUseCase`, `AgentOrchestration` e `AgentHarness`
+- [ ] Separar explicitamente mensagens técnicas do protocolo LLM de evidências de domínio (`EvidenceLedger`)
+- [ ] Cobrir serialização, ordem de mensagens, associação tool call ↔ resultado e falhas parciais com testes
 
 ---
 
-## Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança
+## Fase 4 — Evolução das Estratégias de Agentes (`feature/harness-phase-4-strategies`)
 
-**Branch:** `feature/web-chat-webhook`  
-**Responsáveis:** `test-engineer` + `security-auditor`  
-**Depende de:** T4  
-**Status:** Concluída ✅  
+**Branch:** `feature/harness-phase-4-strategies` (base: `feature/harness-separation`)  
+**Depende de:** Fase 3  
+**Status:** Pendente ⏳
 
-### Implementação & Auditoria
-- [x] Criar `src/api/webChatRouter.test.ts` cobrindo autenticação (`401`), isolamento multi-tenant (`403`), envio (`202`), polling (`200`, filtros `after`/`since`, omissão de `system`) e fluxo E2E simulado
-- [x] Executar auditoria de segurança e validação estática (`security_scan.py` e `lint_runner.py`)
-
-### Verificação
-- [x] `npm run test:unit` aprovado (87 arquivos, 754 testes)
-- [x] `security_scan.py` sem achados nos novos arquivos do Web Chat (`code_patterns` limpo) e `lint_runner.py` revisado (falhas pré-existentes apenas em mocks antigos fora do escopo)
-
----
-
-## Tarefa 6 (T6): Documentação de API, Release Notes e Fechamento
-
-**Branch:** `feature/web-chat-webhook`  
-**Responsável:** `documentation-writer`  
-**Depende de:** T5  
-**Status:** Concluída ✅  
-
-### Implementação
-- [x] Atualizar `docs/api.md` com contratos de `POST /api/web-chat/messages` e `GET /api/web-chat/:workspaceId/threads/:threadId/messages`
-- [x] Criar release notes técnico em `docs/release-notes-web-chat-webhook.md`
-- [x] Atualizar `docs/web-chat-webhook.md` marcando Phase X como concluída
-- [x] Executar validação final (`npm run build` e `npm run test:unit`)
-
----
-
-## Definition of Done (Fase 12)
-
-- [x] Plataforma web envia mensagens autenticadas via JWT (`202 Accepted`) e consulta respostas via Polling REST (`200 OK`)
-- [x] Isolamento multi-tenant garantido (`401`/`403`) e mensagens `system` nunca expostas ao frontend
-- [x] Suíte unitária e build TypeScript strict 100% aprovados
-- [x] Release notes publicado em `docs/release-notes-web-chat-webhook.md`
+- [ ] Consolidar definições declarativas de agentes (`AgentDefinition`) reutilizando `IAgentHarness`
+- [ ] Evoluir integração com `PlaybookRegistry`, `EvidenceLedger` e critérios de suficiência de evidências fora do Harness
+- [ ] Avaliar novas especializações de agentes somente para casos de uso concretos
 
 ---
 
 ## Histórico de Fases Anteriores Concluídas
+
+<details>
+<summary><b>Fase 12: Webhook e Polling para Chat na Plataforma Web — Concluída ✅</b></summary>
+
+- [x] Tarefa 1 (T1): Contrato `IQueueService`, `WebChatAdapter` e `ChatProviderFactory`
+- [x] Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
+- [x] Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
+- [x] Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
+- [x] Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança
+- [x] Tarefa 6 (T6): Documentação de API, Release Notes e Fechamento
+- [x] Documento consolidado: [docs/release-notes-web-chat-webhook.md](docs/release-notes-web-chat-webhook.md)
+</details>
 
 <details>
 <summary><b>Fase 11: Resiliência contra Timeouts, Anti-Loop Semântico e Síntese Graciosa no AgentHarness — Concluída ✅</b></summary>

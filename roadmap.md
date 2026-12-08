@@ -61,7 +61,13 @@ O Support Agent já possui uma fundação técnica robusta e validada em produç
                     └─────────┬─────────┘
                               ▼
                     ┌───────────────────┐
-                    │ 7. CONTROL PLANE  │  🔄 Próximo Foco
+                    │ 6.5. HARNESS      │  🔄 Próximo Foco Técnico
+                    │ ARCHITECTURE      │  (Execução vs. Resolução,
+                    │                   │   AgentOrchestration)
+                    └─────────┬─────────┘
+                              ▼
+                    ┌───────────────────┐
+                    │ 7. CONTROL PLANE  │  🟡 Planejada
                     │ Dashboard web,    │
                     │ gestão e métricas │
                     └─────────┬─────────┘
@@ -224,8 +230,24 @@ Transformação da camada MCP de uma conexão ponto-a-ponto isolada em uma plata
 
 ---
 
+## Fase 6.5 — Separação Execução vs. Resolução (`AgentHarness`)
+**Prioridade: 🔴 P1** | **Status: 🔄 Próximo Foco Técnico**
+
+Refatoração arquitetural incremental (detalhada em [docs/roadmap.md](docs/roadmap.md)) para desacoplar o mecanismo técnico de execução (`AgentHarness`) da estratégia de resolução de domínio (`AgentOrchestration`):
+
+- **Etapa 1 — Limpeza Incremental de Fronteiras**:
+  - [ ] Limpar `IAgentHarness` removendo vazamentos de domínio (`EvidenceLedger`, `playbookIds`) e introduzindo `AgentDefinition` explícito + suporte a `AbortSignal` / cancelamento.
+  - [ ] Extrair heurísticas de domínio/infra (`getToolTargetKey`) de `AgentHarness` para uma estratégia injetável de deduplicação.
+  - [ ] Mover `InvestigationEngine` de `src/harness/` para `src/domain/workflows/` e garantir isolamento por teste arquitetural.
+- **Etapa 2 — Separação Completa em 3 Camadas (`UseCase → AgentOrchestration → AgentHarness`)**:
+  - [ ] Extrair a orquestração de Memory 2.0, playbooks, `EvidenceLedger` e pós-processamento (`SessionSummary`, `ClosureIntentDetector`) para a camada `AgentOrchestration`.
+  - [ ] Tornar `AgentHarness` um executor puramente técnico (loop LLM ↔ MCP, limites, timeout, cancelamento e telemetria), sem dependências de domínio ou memória.
+  - [ ] Manter `ProcessAgentResponseUseCase` enxuto na fronteira de aplicação (tenant, workspace, sessão e `IChatProvider`).
+
+---
+
 ## Fase 7 — Control Plane & UI Administrativa
-**Prioridade: 🟡 P2** | **Status: 🔄 Próximo Foco**
+**Prioridade: 🟡 P2** | **Status: 🟡 Planejada**
 
 Desenvolvimento de um dashboard web unificado para operadores e administradores:
 
