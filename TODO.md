@@ -54,10 +54,10 @@
 - [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - criar camada AgentOrchestration com MemoryContextCoordinator e AgentOrchestrator`)
 
 ### Sub-Fase 2B: Remoção de Memory 2.0 do `AgentHarness` (Executor Puro)
-- [ ] Adicionar `preAssembledContext?: boolean` em `src/domain/ports/IAgentHarness.ts`
-- [ ] Remover dependências de memória (`IMemoryRepository`, `IShortTermMemory`, `IMemoryReranker`, `IEmbeddingProvider`, `IContextAssembler`) de `src/harness/AgentHarness.ts`
-- [ ] Atualizar `src/config/container.ts`, `src/harness/AgentHarness.test.ts` e testes de integração (`HybridMemoryLifecycle`, `AgentHarness.integration`, etc.)
-- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
+- [x] Adicionar `preAssembledContext?: boolean` em `src/domain/ports/IAgentHarness.ts`
+- [x] Remover dependências de memória (`IMemoryRepository`, `IShortTermMemory`, `IMemoryReranker`, `IEmbeddingProvider`, `IContextAssembler`) de `src/harness/AgentHarness.ts`
+- [x] Atualizar `src/config/container.ts`, `src/harness/AgentHarness.test.ts` e testes de integração (`HybridMemoryLifecycle`, `AgentHarness.integration`, etc.)
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - remover acoplamento de Memory 2.0 do AgentHarness tornando-o executor puro`)
 
 ### Sub-Fase 2C: Enxugamento de `ProcessAgentResponseUseCase` e atualização do `container.ts`
 - [ ] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`

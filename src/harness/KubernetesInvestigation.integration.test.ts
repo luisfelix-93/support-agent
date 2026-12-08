@@ -119,15 +119,7 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
         const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({

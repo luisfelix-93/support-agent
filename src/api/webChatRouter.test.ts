@@ -329,9 +329,7 @@ describe('webChatRouter (Integration with authMiddleware, tenantGuard & E2E Flow
                 save: vi.fn().mockResolvedValue(undefined),
             };
 
-            const tokenCounter = new TiktokenAdapter();
-            const contextAssembler = new ContextAssembler(tokenCounter);
-            const harness = new AgentHarness(contextAssembler);
+            const harness = new AgentHarness();
             const useCase = new ProcessAgentResponseUse(
                 spaceMappingRepo,
                 tenantRepo,

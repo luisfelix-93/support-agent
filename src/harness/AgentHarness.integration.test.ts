@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
+import { MemoryContextCoordinator } from '../orchestration/MemoryContextCoordinator.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { MongoMemoryRepository } from '../repositories/MongoMemoryRepository.js';
 import { AgentRunRepository } from '../repositories/AgentRunRepository.js';
@@ -232,21 +234,21 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
             }),
         };
 
-        const harness = new AgentHarness(
+        const harness = new AgentHarness(undefined, agentRunRepository, queueService);
+        const memoryCoordinator = new MemoryContextCoordinator(
             contextAssembler,
             shortTermMemory,
-            undefined,
             memoryRepository,
             queueService,
-            embeddingProvider,
-            agentRunRepository
+            embeddingProvider
         );
+        const orchestrator = new AgentOrchestrator(harness, memoryCoordinator);
 
         // ─── Execução 1: Usuário informa fato ─────────────────────────
         const context1 = new ChatContext('thread-1', 'ws-prod');
         context1.addMessage(new Message('m1', 'user', 'O nosso cluster de Kubernetes roda na região sa-east-1.'));
 
-        const result1 = await harness.run({
+        const orchestrationResult1 = await orchestrator.resolve({
             tenantId: 'tenant-enterprise',
             workspaceId: 'ws-prod',
             threadId: 'thread-1',
@@ -255,6 +257,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
             llmProvider: llmConversation1,
             mcpClient,
         });
+        const result1 = orchestrationResult1.runResult;
 
         // 1.1 Validações do resultado do primeiro run
         expect(result1.status).toBe('completed');
@@ -403,7 +406,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
         const context2 = new ChatContext('thread-2', 'ws-prod');
         context2.addMessage(new Message('m2', 'user', 'Em qual região da nuvem nosso cluster opera?'));
 
-        const result2 = await harness.run({
+        const orchestrationResult2 = await orchestrator.resolve({
             tenantId: 'tenant-enterprise',
             workspaceId: 'ws-prod',
             threadId: 'thread-2',
@@ -412,6 +415,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
             llmProvider: llmConversation2,
             mcpClient,
         });
+        const result2 = orchestrationResult2.runResult;
 
         expect(result2.status).toBe('completed');
         expect(result2.response).toBe('Seu cluster Kubernetes roda na região sa-east-1.');
@@ -457,15 +461,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
             generateResponse: vi.fn().mockRejectedValue(new Error('LLM Service Unavailable')),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            shortTermMemory,
-            undefined,
-            memoryRepository,
-            queueService,
-            embeddingProvider,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository, queueService);
 
         const context = new ChatContext('thread-err', 'ws-prod');
         const result = await harness.run({
@@ -536,15 +532,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
             }),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            shortTermMemory,
-            undefined,
-            memoryRepository,
-            queueService,
-            embeddingProvider,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository, queueService);
 
         const context = new ChatContext('thread-tools', 'ws-prod');
         const userMsg = 'Qual o status do cluster k8s em produção?';

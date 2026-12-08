@@ -88,6 +88,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             agent,
             tools: mcpTools,
             systemInstructions: investigationPlan?.systemInstructions,
+            preAssembledContext: Boolean(this.memoryCoordinator),
             signal: input.signal,
             metadata,
         });

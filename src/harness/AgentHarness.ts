@@ -1,16 +1,11 @@
 import crypto from "crypto";
 import type { IAgentHarness, AgentRunInput, AgentRunResult } from "../domain/ports/IAgentHarness.js";
-import type { IShortTermMemory } from "../domain/ports/IShortTermMemory.js";
-import type { IContextAssembler } from "../domain/ports/IContextAssembler.js";
-import type { IMemoryRepository } from "../domain/ports/IMemoryRepository.js";
 import type { IQueueService } from "../domain/ports/IQueueService.js";
-import type { IEmbeddingProvider } from "../domain/ports/IEmbeddingProvider.js";
 import type { IAgentRunRepository } from "../domain/ports/IAgentRunRepository.js";
-import type { IMemoryReranker } from "../domain/ports/IMemoryReranker.js";
-import type { Memory } from "../domain/Memory.js";
 import { AgentRun, type ToolCallRecord } from "../domain/AgentRun.js";
 import type { LLMCallRecord } from "../domain/LLMCallRecord.js";
 import { calculateCost } from "../domain/pricing/LLMPricingTable.js";
+import { ChatContext } from "../domain/ChatContext.js";
 import { Message } from "../domain/Message.js";
 import { ExecutionPolicy } from "./ExecutionPolicy.js";
 import { ToolOutputSanitizer } from "./ToolOutputSanitizer.js";
@@ -25,8 +20,7 @@ import {
 } from "../infrastructure/metrics/AgentMetrics.js";
 import {
     agentLlmTokensTotal,
-    agentRunCostUsd,
-    agentContextUtilization
+    agentRunCostUsd
 } from "../infrastructure/metrics/EvaluationMetrics.js";
 import { withSpan } from "../infrastructure/tracing/TracerProvider.js";
 import { CircuitBreakerOpenError } from "../infrastructure/resilience/CircuitBreaker.js";
@@ -62,14 +56,9 @@ export function getToolCallSignature(toolCall: { name: string; parameters?: Reco
 
 export class AgentHarness implements IAgentHarness {
     constructor(
-        private readonly contextAssembler: IContextAssembler,
-        private readonly shortTermMemory?: IShortTermMemory,
         private readonly executionPolicy: ExecutionPolicy = new ExecutionPolicy(),
-        private readonly memoryRepository?: IMemoryRepository,
-        private readonly queueService?: IQueueService,
-        private readonly embeddingProvider?: IEmbeddingProvider,
         private readonly agentRunRepository?: IAgentRunRepository,
-        private readonly memoryReranker?: IMemoryReranker,
+        private readonly queueService?: IQueueService,
         private readonly toolOutputSanitizer: ToolOutputSanitizer = new ToolOutputSanitizer(),
         private readonly toolDeduplicationStrategy: IToolDeduplicationStrategy = new DefaultToolDeduplicationStrategy()
     ) {}
@@ -256,83 +245,32 @@ export class AgentHarness implements IAgentHarness {
                         };
                     }
 
-                    // 1. Recuperação de Memórias de Longo Prazo e Semântica (Fase 4 & 6)
-                    let relevantMemories: Memory[] = [];
-                    if (this.memoryRepository && input.userMessage) {
-                        try {
-                            let queryVector: number[] | undefined;
-                            if (this.embeddingProvider) {
-                                try {
-                                    queryVector = await this.embeddingProvider.generateEmbedding(input.userMessage);
-                                } catch (embErr) {
-                                    log.warn({ err: embErr }, 'Falha ao gerar embedding da mensagem do usuário. Usando busca textual.');
-                                }
-                            }
-
-                            relevantMemories = await withSpan(
-                                'agent.long_term_memory.search',
-                                {
-                                    attributes: {
-                                        'app.tenant_id': input.tenantId,
-                                        'app.workspace_id': input.workspaceId,
-                                        'agent.has_vector': !!queryVector,
-                                    },
-                                },
-                                async () => {
-                                    if (typeof this.memoryRepository!.searchHybrid === 'function') {
-                                        const hybridResults = await this.memoryRepository!.searchHybrid({
-                                            tenantId: input.tenantId,
-                                            workspaceId: input.workspaceId,
-                                            query: input.userMessage!,
-                                            vector: queryVector,
-                                            limit: 5,
-                                        });
-
-                                        if (this.memoryReranker) {
-                                            const reranked = await this.memoryReranker.rerank(hybridResults, input.userMessage!);
-                                            return reranked.map(r => r.memory);
-                                        }
-                                        return hybridResults.map(r => r.memory);
-                                    }
-
-                                    return this.memoryRepository!.searchRelevant({
-                                        tenantId: input.tenantId,
-                                        workspaceId: input.workspaceId,
-                                        query: input.userMessage,
-                                        vector: queryVector,
-                                        limit: 5,
-                                    });
-                                }
+                    // 1. Preparação isolada do contexto técnico de execução
+                    const workingMessages = [...input.context.messages];
+                    if (!input.preAssembledContext && resolvedSystemInstructions) {
+                        const hasSystemInstruction = workingMessages.some(
+                            m => m.role === 'system' && m.content === resolvedSystemInstructions
+                        );
+                        if (!hasSystemInstruction) {
+                            workingMessages.unshift(
+                                new Message(crypto.randomUUID(), 'system', resolvedSystemInstructions)
                             );
-                        } catch (memError) {
-                            log.warn({ err: memError }, 'Falha ao buscar memórias de longo prazo. Continuando sem memórias.');
                         }
                     }
 
-                    // 2. Context Assembly com Token Budgeting e Memórias Injetadas
-                    const assembledContext = await withSpan(
-                        'agent.context_assembly',
-                        {
-                            attributes: {
-                                'agent.max_context_tokens': this.executionPolicy.maxContextTokens,
-                                'agent.memories_count': relevantMemories.length,
-                            },
-                        },
-                        async () => {
-                            return this.contextAssembler.assemble(input.context, {
-                                maxTokens: this.executionPolicy.maxContextTokens,
-                                memories: relevantMemories,
-                                systemInstructions: resolvedSystemInstructions,
-                            });
-                        }
+                    const assembledContext = new ChatContext(
+                        input.context.threadID,
+                        input.context.workspaceId,
+                        workingMessages,
+                        input.context.estimatedTokens
                     );
 
-                    run.memoriesInjected = relevantMemories.length;
-                    const budget = this.executionPolicy.maxContextTokens;
-                    const usedTokens = assembledContext.estimatedTokens ?? (assembledContext.messages.reduce((acc, m) => acc + Math.ceil(m.content.length / 4), 0));
-                    const utilization = budget > 0 ? Math.min(1, Math.round((usedTokens / budget) * 100) / 100) : 0;
-                    run.contextUtilization = utilization;
-                    agentContextUtilization.observe({ tenantId: input.tenantId }, utilization);
+                    if (typeof resolvedMetadata?.memoriesInjected === 'number') {
+                        run.memoriesInjected = resolvedMetadata.memoriesInjected;
+                    }
+                    if (typeof resolvedMetadata?.contextUtilization === 'number') {
+                        run.contextUtilization = resolvedMetadata.contextUtilization;
+                    }
 
                     // Fallback imediato se o Circuit Breaker do MCP já estiver aberto antes da chamada
                     const cbInitiallyOpen = isCircuitBreakerOpen(input.mcpClient);
@@ -650,41 +588,7 @@ export class AgentHarness implements IAgentHarness {
                     rootSpan.setAttribute('agent.total_tokens', run.totalTokens);
                     rootSpan.setAttribute('agent.cost_usd', run.costUsd);
 
-                    // 5. Salva o contexto atualizado na Short-Term Memory (Redis)
-                    if (this.shortTermMemory && finalResponseText) {
-                        assembledContext.addMessage(
-                            new Message(crypto.randomUUID(), 'assistant', finalResponseText)
-                        );
-                        await withSpan(
-                            'agent.short_term_memory.save',
-                            async () => {
-                                await this.shortTermMemory!.set(
-                                    input.workspaceId,
-                                    input.threadId,
-                                    assembledContext.messages
-                                );
-                            }
-                        );
-                    }
-
-                    // 6. Promoção Assíncrona de Memória (BullMQ) - Não bloqueia resposta ao usuário
-                    if (this.queueService && finalResponseText && status === 'completed') {
-                        const messagesPayload = assembledContext.messages.map(m => ({
-                            role: m.role,
-                            content: m.content,
-                        }));
-
-                        this.queueService.dispatchMemoryPromotion(
-                            input.tenantId,
-                            input.workspaceId,
-                            input.threadId,
-                            messagesPayload
-                        ).catch(err => {
-                            log.error({ err }, 'Erro ao enfileirar job de promoção de memória.');
-                        });
-                    }
-
-                    // 7. Persistência do AgentRun no MongoDB
+                    // 5. Persistência do AgentRun no MongoDB
                     if (this.agentRunRepository) {
                         await this.agentRunRepository.save(run).catch(err => {
                             log.error({ err, runId }, 'Erro ao persistir AgentRun.');

@@ -137,14 +137,9 @@ if (isLongTermMemoryEnabled) {
 const toolDeduplicationStrategy = new InfrastructureToolDeduplicationStrategy();
 
 const agentHarness = new AgentHarness(
-    contextAssembler,
-    shortTermMemory,
     undefined,
-    activeMemoryRepository,
-    queueAdapter,
-    embeddingProvider,
     agentRunRepository,
-    memoryReranker,
+    queueAdapter,
     undefined,
     toolDeduplicationStrategy
 );

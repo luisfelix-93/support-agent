@@ -173,15 +173,7 @@ describe('Multi-MCP Investigation E2E Integration Test', () => {
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            mockAgentRunRepo
-        );
+        const harness = new AgentHarness(undefined, mockAgentRunRepo);
 
         // Provedor LLM simulando 3 passos:
         // Passo 1: Chama k8s__get_pods

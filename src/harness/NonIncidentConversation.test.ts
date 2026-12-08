@@ -55,7 +55,7 @@ describe('NonIncidentConversation Test (Zero Regressão)', () => {
             }),
         };
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',

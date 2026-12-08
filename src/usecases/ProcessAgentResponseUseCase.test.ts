@@ -95,9 +95,7 @@ describe('ProcessAgentResponseUseCase', () => {
         chatRepo = makeChatRepo();
         chatProvider = makeChatProvider();
         
-        const tokenCounter = new TiktokenAdapter();
-        const contextAssembler = new ContextAssembler(tokenCounter);
-        harness = new AgentHarness(contextAssembler);
+        harness = new AgentHarness();
 
         useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
     });

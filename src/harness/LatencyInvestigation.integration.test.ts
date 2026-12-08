@@ -118,15 +118,7 @@ A lentidão se deve a uma query pesada sem índice adequado executada na tabela 
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
         const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
