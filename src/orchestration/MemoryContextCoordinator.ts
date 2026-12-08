@@ -16,6 +16,7 @@ import { logger } from "../config/logger.js";
 const log = logger.child({ module: 'MemoryContextCoordinator' });
 
 export interface PrepareContextParams {
+    correlationId?: string;
     tenantId: string;
     workspaceId: string;
     userMessage: string;
@@ -70,6 +71,7 @@ export class MemoryContextCoordinator {
                             'app.tenant_id': params.tenantId,
                             'app.workspace_id': params.workspaceId,
                             'agent.has_vector': !!queryVector,
+                            ...(params.correlationId ? { 'app.correlation_id': params.correlationId } : {}),
                         },
                     },
                     async () => {
@@ -109,6 +111,7 @@ export class MemoryContextCoordinator {
                 attributes: {
                     'agent.max_context_tokens': this.maxContextTokens,
                     'agent.memories_count': relevantMemories.length,
+                    ...(params.correlationId ? { 'app.correlation_id': params.correlationId } : {}),
                 },
             },
             async () => {

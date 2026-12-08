@@ -962,6 +962,108 @@ describe('AgentHarness', () => {
             expect(logSystemMsg?.content).toContain('linhas intermediárias suprimidas para economia de contexto');
         });
     });
+
+    describe('Fase 3B: Contratos padronizados, correlação e associação de tool calls', () => {
+        it('deve propagar runId e correlationId, associar callId/iteration nas tool calls e preservar ordem das mensagens', async () => {
+            const { llmProvider, mcpClient, agentRunRepository } = makeMocks();
+            vi.mocked(llmProvider.generateResponse)
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'query_logs', parameters: { service: 'checkout' } } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'text',
+                    content: 'Logs verificados.',
+                });
+
+            vi.mocked(mcpClient.executeTool).mockResolvedValueOnce({ lines: ['ok'] });
+
+            const harness = new AgentHarness(undefined, agentRunRepository);
+            const context = new ChatContext('thread-corr', 'ws-1');
+            context.addMessage(new Message('u-1', 'user', 'Verificar logs'));
+
+            const result = await harness.run({
+                runId: 'run-fixed-1',
+                correlationId: 'corr-fixed-1',
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-corr',
+                userMessage: 'Verificar logs',
+                context,
+                llmProvider,
+                mcpClient,
+                agent: {
+                    id: 'sre-investigation',
+                    systemInstructions: 'DIRETRIZ',
+                    tools: [{ name: 'query_logs' }],
+                },
+            });
+
+            expect(result.runId).toBe('run-fixed-1');
+            expect(result.correlationId).toBe('corr-fixed-1');
+            expect(result.partial).toBe(false);
+            expect(result.toolCalls).toHaveLength(1);
+            expect(result.toolCalls[0].callId).toBeTruthy();
+            expect(result.toolCalls[0].iteration).toBe(1);
+            expect(result.messages).toBeDefined();
+            expect(result.messages![0].role).toBe('system');
+            expect(result.messages![0].content).toBe('DIRETRIZ');
+            expect(result.messages![1].id).toBe('u-1');
+            expect(result.messages!.length).toBeGreaterThanOrEqual(3);
+        });
+
+        it('deve sinalizar partial=true quando execução encerrar por max_iterations ou cancelled', async () => {
+            const { ExecutionPolicy } = await import('./ExecutionPolicy.js');
+            const { llmProvider, mcpClient } = makeMocks();
+            const policy = new ExecutionPolicy({ maxIterations: 1 });
+
+            vi.mocked(llmProvider.generateResponse)
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'tool_1', parameters: {} } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'tool_2', parameters: {} } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'text',
+                    content: 'Parcial.',
+                });
+
+            const harness = new AgentHarness(policy);
+            const maxIterResult = await harness.run({
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-partial-1',
+                userMessage: 'Loop parcial',
+                context: new ChatContext('thread-partial-1', 'ws-1'),
+                llmProvider,
+                mcpClient,
+            });
+
+            expect(maxIterResult.status).toBe('max_iterations');
+            expect(maxIterResult.partial).toBe(true);
+
+            const abortController = new AbortController();
+            abortController.abort();
+            const cancelledResult = await harness.run({
+                correlationId: 'corr-cancel',
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-partial-2',
+                userMessage: 'Cancelado',
+                context: new ChatContext('thread-partial-2', 'ws-1'),
+                llmProvider,
+                mcpClient,
+                signal: abortController.signal,
+            });
+
+            expect(cancelledResult.status).toBe('cancelled');
+            expect(cancelledResult.partial).toBe(true);
+            expect(cancelledResult.correlationId).toBe('corr-cancel');
+        });
+    });
 });
 
 

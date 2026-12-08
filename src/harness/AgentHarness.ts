@@ -7,6 +7,7 @@ import type { LLMCallRecord } from "../domain/LLMCallRecord.js";
 import { calculateCost } from "../domain/pricing/LLMPricingTable.js";
 import { ChatContext } from "../domain/ChatContext.js";
 import { Message } from "../domain/Message.js";
+import { toAgentMessage } from "../domain/contracts/AgentContracts.js";
 import { ExecutionPolicy } from "./ExecutionPolicy.js";
 import { ToolOutputSanitizer } from "./ToolOutputSanitizer.js";
 import type { IToolDeduplicationStrategy } from "../domain/ports/IToolDeduplicationStrategy.js";
@@ -74,13 +75,15 @@ export class AgentHarness implements IAgentHarness {
                 },
             },
             async (rootSpan) => {
-                const runId = crypto.randomUUID();
+                const runId = input.runId ?? crypto.randomUUID();
+                const correlationId = input.correlationId ?? runId;
                 rootSpan.setAttribute('agent.run_id', runId);
+                rootSpan.setAttribute('app.correlation_id', correlationId);
                 if (input.sessionId) {
                     rootSpan.setAttribute('agent.session_id', input.sessionId);
                 }
                 const startTime = Date.now();
-                const log = baseLog.child({ runId, tenantId: input.tenantId, threadId: input.threadId, sessionId: input.sessionId });
+                const log = baseLog.child({ runId, correlationId, tenantId: input.tenantId, threadId: input.threadId, sessionId: input.sessionId });
 
                 log.info('Iniciando execução do Agent Harness.');
 
@@ -230,10 +233,13 @@ export class AgentHarness implements IAgentHarness {
 
                         return {
                             runId,
+                            correlationId,
                             response: finalResponseText,
                             iterations: run.iterations,
                             toolCalls: run.toolCalls,
                             status: 'cancelled',
+                            partial: true,
+                            messages: input.context.messages.map(toAgentMessage),
                             durationMs,
                             metadata: resolvedMetadata,
                             tokens: {
@@ -414,8 +420,9 @@ export class AgentHarness implements IAgentHarness {
 
                         iteration++;
                         run.iterations = iteration;
+                        const callId = crypto.randomUUID();
 
-                        log.info({ iteration, tool: toolCall.name }, 'LLM solicitou chamada de ferramenta.');
+                        log.info({ iteration, callId, tool: toolCall.name }, 'LLM solicitou chamada de ferramenta.');
                         agentToolCallsTotal.inc({ tenantId: input.tenantId, tool: toolCall.name });
 
                         const toolStartTime = Date.now();
@@ -429,6 +436,7 @@ export class AgentHarness implements IAgentHarness {
                                 {
                                     attributes: {
                                         'agent.tool_name': toolCall.name,
+                                        'agent.tool_call_id': callId,
                                         'agent.iteration': iteration,
                                     },
                                 },
@@ -436,7 +444,7 @@ export class AgentHarness implements IAgentHarness {
                             );
                         } catch (err: any) {
                             toolError = err?.message ?? (typeof err === 'string' ? err : JSON.stringify(err));
-                            log.error({ err, tool: toolCall.name }, 'Erro ao executar ferramenta via MCP.');
+                            log.error({ err, callId, tool: toolCall.name }, 'Erro ao executar ferramenta via MCP.');
                             toolResult = { error: `Falha na execução da ferramenta: ${toolError}` };
 
                             if (err instanceof CircuitBreakerOpenError || err?.name === 'CircuitBreakerOpenError') {
@@ -446,6 +454,8 @@ export class AgentHarness implements IAgentHarness {
 
                         const toolDurationMs = Date.now() - toolStartTime;
                         const record: ToolCallRecord = {
+                            callId,
+                            iteration,
                             toolName: toolCall.name,
                             args: toolCall.parameters as Record<string, unknown>,
                             result: toolResult,
@@ -631,12 +641,17 @@ export class AgentHarness implements IAgentHarness {
 
                     log.info({ durationMs, iterations: run.iterations, status }, 'Execução do Agent Harness concluída.');
 
+                    const isPartial = gracefulDrainExecuted || status === 'max_iterations' || status === 'timeout' || status === 'cancelled';
+
                     return {
                         runId,
+                        correlationId,
                         response: finalResponseText,
                         iterations: run.iterations,
                         toolCalls: run.toolCalls,
                         status,
+                        partial: isPartial,
+                        messages: assembledContext.messages.map(toAgentMessage),
                         durationMs,
                         metadata: resolvedMetadata,
                         tokens: {
@@ -671,10 +686,13 @@ export class AgentHarness implements IAgentHarness {
 
                         return {
                             runId,
+                            correlationId,
                             response: terminalResponse,
                             iterations: run.iterations,
                             toolCalls: run.toolCalls,
                             status: terminalStatus,
+                            partial: true,
+                            messages: input.context.messages.map(toAgentMessage),
                             durationMs,
                             metadata: resolvedMetadata,
                             tokens: {
@@ -704,10 +722,13 @@ export class AgentHarness implements IAgentHarness {
 
                     return {
                         runId,
+                        correlationId,
                         response: 'Ocorreu um erro ao processar sua solicitação.',
                         iterations: run.iterations,
                         toolCalls: run.toolCalls,
                         status: 'failed',
+                        partial: run.toolCalls.length > 0,
+                        messages: input.context.messages.map(toAgentMessage),
                         durationMs,
                         error: errorMessage,
                         metadata: resolvedMetadata,

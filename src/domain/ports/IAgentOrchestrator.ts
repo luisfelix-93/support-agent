@@ -3,8 +3,11 @@ import type { ILLMProvider } from "./ILLMProvider.js";
 import type { IMCPClient } from "./IMCPClient.js";
 import type { AgentRunResult } from "./IAgentHarness.js";
 import type { SessionSummary } from "../workflows/SessionSummary.js";
+import type { EvidenceLedger } from "../workflows/EvidenceLedger.js";
 
 export interface AgentOrchestrationInput {
+    correlationId?: string;
+    runId?: string;
     tenantId: string;
     workspaceId: string;
     threadId: string;
@@ -13,10 +16,12 @@ export interface AgentOrchestrationInput {
     context: ChatContext;
     llmProvider: ILLMProvider;
     mcpClient: IMCPClient;
+    evidenceLedger?: EvidenceLedger;
     signal?: AbortSignal;
 }
 
 export interface AgentOrchestrationResult {
+    correlationId: string;
     runResult: AgentRunResult;
     responseText: string;
     hadSummary: boolean;

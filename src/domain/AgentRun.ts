@@ -4,6 +4,8 @@ import { getAgentVersion } from "../config/version.js";
 export type AgentRunStatus = 'running' | 'completed' | 'failed' | 'max_iterations' | 'cancelled' | 'timeout';
 
 export interface ToolCallRecord {
+    callId?: string;
+    iteration?: number;
     toolName: string;
     args?: Record<string, unknown>;
     result?: unknown;

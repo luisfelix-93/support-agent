@@ -75,12 +75,30 @@
 
 **Branch:** `feature/harness-phase-3-contracts` (base: `feature/harness-separation`)  
 **Depende de:** Fase 2  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
-- [ ] Padronizar `AgentMessage`, `ToolDefinition`, `AgentExecutionRequest` e `AgentExecutionResult`
-- [ ] Garantir propagação consistente de `correlationId` / `runId` entre `ProcessAgentResponseUseCase`, `AgentOrchestration` e `AgentHarness`
-- [ ] Separar explicitamente mensagens técnicas do protocolo LLM de evidências de domínio (`EvidenceLedger`)
-- [ ] Cobrir serialização, ordem de mensagens, associação tool call ↔ resultado e falhas parciais com testes
+### Sub-Fase 3A: Padronização de Contratos (`AgentContracts.ts` e `IAgentHarness.ts`)
+- [x] Criar `src/domain/contracts/AgentContracts.ts` com `AgentMessage`, `ToolDefinition`, `AgentExecutionContext` e helpers de serialização/normalização
+- [x] Atualizar `ToolCallRecord` em `src/domain/AgentRun.ts` com `callId?: string` e `iteration?: number`
+- [x] Atualizar `src/domain/ports/IAgentHarness.ts` com `runId`, `correlationId`, `partial`, `messages` e aliases `AgentExecutionRequest` / `AgentExecutionResult`
+- [x] Criar `src/domain/contracts/AgentContracts.test.ts` cobrindo serialização/desserialização, ordem de mensagens e `normalizeToolDefinition`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - padronizar contratos AgentMessage, ToolDefinition, AgentExecutionRequest e AgentExecutionResult`)
+
+### Sub-Fase 3B: Propagação de `correlationId` / `runId` e Associação de `callId`
+- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts`, `src/orchestration/MemoryContextCoordinator.ts`, `src/orchestration/AgentOrchestrator.ts` e `src/usecases/ProcessAgentResponseUseCase.ts` para gerar e propagar `correlationId` e `runId`
+- [x] Atualizar `src/harness/AgentHarness.ts` para propagar `correlationId`/`runId`, gerar `callId` + `iteration` por tool call e preencher `partial` e `messages`
+- [x] Adicionar testes unitários em `src/harness/AgentHarness.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - propagar correlationId e runId ponta a ponta com associacao de callId nas tool calls`)
+
+### Sub-Fase 3C: Separação de Mensagens Técnicas LLM e Evidências de Domínio (`EvidenceLedger`)
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos
+- [x] Integrar `evidenceLedger?: EvidenceLedger` em `IAgentOrchestrator`, `AgentOrchestrator` e `ProcessAgentResponseUseCase`
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.test.ts` e adicionar cobertura em `AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - separar mensagens tecnicas LLM de evidencias de dominio com ToolEvidenceExtractor`)
+
+### Sub-Fase 3D: Validação de Fronteira de Contratos & Fechamento da Fase 3
+- [x] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteira de contratos padronizados e concluir Fase 3`)
 
 ---
 
