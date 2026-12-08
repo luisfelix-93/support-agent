@@ -7,7 +7,7 @@ import { SpaceMapping } from '../domain/SpaceMapping.js';
 import { Tenant } from '../domain/Tenant.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { SessionStatus } from '../domain/SessionStatus.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { DatabasePlaybook } from '../domain/workflows/playbooks/DatabasePlaybook.js';

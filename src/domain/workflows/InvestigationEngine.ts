@@ -1,6 +1,6 @@
-import type { PlaybookRegistry } from "../domain/workflows/PlaybookRegistry.js";
-import type { ChatContext } from "../domain/ChatContext.js";
-import { SessionSummary } from "../domain/workflows/SessionSummary.js";
+import type { PlaybookRegistry } from "./PlaybookRegistry.js";
+import type { ChatContext } from "../ChatContext.js";
+import { SessionSummary } from "./SessionSummary.js";
 
 export interface InvestigationPlan {
     playbookIds: string[];

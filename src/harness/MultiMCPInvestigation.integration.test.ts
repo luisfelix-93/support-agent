@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { KubernetesPlaybook } from '../domain/workflows/playbooks/KubernetesPlaybook.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
@@ -124,7 +124,7 @@ describe('Multi-MCP Investigation E2E Integration Test', () => {
             governanceService,
             {
                 // Política de governança: proíbe explicitamente deleções
-                rules: [
+                customRules: [
                     { pattern: '*delete*', riskLevel: 'FORBIDDEN' }
                 ]
             }
@@ -167,6 +167,7 @@ describe('Multi-MCP Investigation E2E Integration Test', () => {
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
@@ -244,9 +245,12 @@ O serviço payment-svc excedeu o limite de memória de 512Mi durante pico de car
             context,
             llmProvider: mockLlmProvider,
             mcpClient: compositeClient,
-            tools: allDiscoveredTools.tools,
-            systemInstructions: plan!.systemInstructions,
-            playbookIds: plan!.playbookIds
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: plan!.systemInstructions,
+                tools: allDiscoveredTools.tools,
+                metadata: { playbookIds: plan!.playbookIds },
+            },
         });
 
         // 9. Asserções de Resultado e Comportamento

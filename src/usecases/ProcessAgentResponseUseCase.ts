@@ -12,7 +12,7 @@ import type { ToolGovernanceService } from "../services/ToolGovernanceService.js
 import { CircuitBreaker } from "../infrastructure/resilience/CircuitBreaker.js";
 import { ISpaceMappingRepository } from "../domain/ports/ISpaceMappingRepository.js";
 import { IAgentHarness } from "../domain/ports/IAgentHarness.js";
-import type { InvestigationEngine } from "../harness/InvestigationEngine.js";
+import type { InvestigationEngine } from "../domain/workflows/InvestigationEngine.js";
 import type { ISessionRepository } from "../domain/ports/ISessionRepository.js";
 import { InvestigationSession } from "../domain/InvestigationSession.js";
 import { SessionStatus } from "../domain/SessionStatus.js";
@@ -283,9 +283,16 @@ export class ProcessAgentResponseUse {
                 context,
                 llmProvider,
                 mcpClient,
+                agent: {
+                    id: investigationPlan ? 'sre-investigation' : 'support-default',
+                    systemInstructions: investigationPlan?.systemInstructions,
+                    tools: mcpTools,
+                    metadata: investigationPlan?.playbookIds
+                        ? { playbookIds: investigationPlan.playbookIds }
+                        : undefined,
+                },
                 tools: mcpTools,
                 systemInstructions: investigationPlan?.systemInstructions,
-                playbookIds: investigationPlan?.playbookIds,
             });
 
             // Registra os tokens consumidos pelo turno na sessão ativa

@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { LatencyTracePlaybook } from '../domain/workflows/playbooks/LatencyTracePlaybook.js';
 import type { ILLMProvider } from '../domain/ports/ILLMProvider.js';
@@ -112,6 +112,7 @@ A lentidão se deve a uma query pesada sem índice adequado executada na tabela 
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
@@ -127,6 +128,7 @@ A lentidão se deve a uma query pesada sem índice adequado executada na tabela 
             agentRunRepository
         );
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -135,9 +137,12 @@ A lentidão se deve a uma query pesada sem índice adequado executada na tabela 
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
@@ -145,9 +150,9 @@ A lentidão se deve a uma query pesada sem índice adequado executada na tabela 
         expect(result.toolCalls).toHaveLength(2);
         expect(result.toolCalls[0].toolName).toBe('prometheus_query');
         expect(result.toolCalls[1].toolName).toBe('tempo_query_trace');
-        expect(result.playbookIds).toEqual(['latency-trace']);
+        expect(result.metadata?.playbookIds).toEqual(['latency-trace']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.serviceName).toBe('checkout-service');
         expect(extractedSummary!.rootCauseHypothesis).toContain('query pesada sem índice');
