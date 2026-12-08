@@ -30,9 +30,9 @@
 - [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - extrair getToolTargetKey para estrategia injetavel de deduplicacao de ferramentas`)
 
 ### Sub-Fase 1C: Movimentação de `InvestigationEngine` para `src/domain/workflows/`
-- [ ] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`
-- [ ] Atualizar imports em `src/config/container.ts`, `src/usecases/ProcessAgentResponseUseCase.ts` e suítes de teste
-- [ ] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`AAAAmmDD - ...`)
+- [x] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`
+- [x] Atualizar imports em `src/config/container.ts`, `src/usecases/ProcessAgentResponseUseCase.ts` e suítes de teste
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - mover InvestigationEngine de src/harness para src/domain/workflows`)
 
 ### Sub-Fase 1D: Teste Arquitetural de Fronteira & Fechamento da Fase 1
 - [ ] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`

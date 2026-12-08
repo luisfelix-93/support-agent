@@ -12,7 +12,7 @@ import type { ToolGovernanceService } from "../services/ToolGovernanceService.js
 import { CircuitBreaker } from "../infrastructure/resilience/CircuitBreaker.js";
 import { ISpaceMappingRepository } from "../domain/ports/ISpaceMappingRepository.js";
 import { IAgentHarness } from "../domain/ports/IAgentHarness.js";
-import type { InvestigationEngine } from "../harness/InvestigationEngine.js";
+import type { InvestigationEngine } from "../domain/workflows/InvestigationEngine.js";
 import type { ISessionRepository } from "../domain/ports/ISessionRepository.js";
 import { InvestigationSession } from "../domain/InvestigationSession.js";
 import { SessionStatus } from "../domain/SessionStatus.js";

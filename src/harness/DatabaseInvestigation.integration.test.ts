@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { DatabasePlaybook } from '../domain/workflows/playbooks/DatabasePlaybook.js';
 import type { ILLMProvider } from '../domain/ports/ILLMProvider.js';
@@ -113,6 +113,7 @@ Esgotamento completo do pool de conexões (100/100) provocado por uma consulta s
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),

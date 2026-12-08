@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { InvestigationEngine } from './InvestigationEngine.js';
-import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
-import type { IInvestigationPlaybook } from '../domain/workflows/IInvestigationPlaybook.js';
+import { PlaybookRegistry } from './PlaybookRegistry.js';
+import type { IInvestigationPlaybook } from './IInvestigationPlaybook.js';
 
 describe('InvestigationEngine', () => {
     let registry: PlaybookRegistry;

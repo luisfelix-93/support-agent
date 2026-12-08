@@ -47,7 +47,7 @@ import { AgentHarness } from '../harness/AgentHarness.js';
 import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
 import { ContextualMemoryReranker } from '../services/ContextualMemoryReranker.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
-import { InvestigationEngine } from '../harness/InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { LatencyTracePlaybook } from '../domain/workflows/playbooks/LatencyTracePlaybook.js';
 import { KubernetesPlaybook } from '../domain/workflows/playbooks/KubernetesPlaybook.js';
