@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { DatabasePlaybook } from '../domain/workflows/playbooks/DatabasePlaybook.js';
@@ -112,21 +112,15 @@ Os erros HTTP 500 no checkout são originados diretamente pela exaustão do pool
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -135,17 +129,20 @@ Os erros HTTP 500 no checkout são originados diretamente pela exaustão do pool
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
         expect(result.iterations).toBe(2);
         expect(result.toolCalls).toHaveLength(2);
-        expect(result.playbookIds).toEqual(['api-error', 'database']);
+        expect(result.metadata?.playbookIds).toEqual(['api-error', 'database']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.playbooksInvolved).toEqual(['api-error', 'database']);
         expect(extractedSummary!.rootCauseHypothesis).toContain('exaustão do pool de conexões com o PostgreSQL');

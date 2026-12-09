@@ -81,6 +81,7 @@ import { LLMFactory } from '../infrastructure/llm/LLMFactory.js';
 import { ProcessAgentResponseUse } from '../usecases/ProcessAgentResponseUseCase.js';
 import { WebChatAdapter } from '../infrastructure/chat/WebChatAdapter.js';
 import { AgentHarness } from '../harness/AgentHarness.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
 import { ContextAssembler } from '../harness/ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 
@@ -329,14 +330,13 @@ describe('webChatRouter (Integration with authMiddleware, tenantGuard & E2E Flow
                 save: vi.fn().mockResolvedValue(undefined),
             };
 
-            const tokenCounter = new TiktokenAdapter();
-            const contextAssembler = new ContextAssembler(tokenCounter);
-            const harness = new AgentHarness(contextAssembler);
+            const harness = new AgentHarness();
+            const orchestrator = new AgentOrchestrator(harness);
             const useCase = new ProcessAgentResponseUse(
                 spaceMappingRepo,
                 tenantRepo,
                 mockChatRepository,
-                harness
+                orchestrator
             );
 
             // 1. POST /api/web-chat/messages

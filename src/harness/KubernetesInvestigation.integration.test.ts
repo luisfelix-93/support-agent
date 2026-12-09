@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { KubernetesPlaybook } from '../domain/workflows/playbooks/KubernetesPlaybook.js';
 import type { ILLMProvider } from '../domain/ports/ILLMProvider.js';
@@ -113,21 +113,15 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
             save: vi.fn().mockResolvedValue(undefined),
             findByRunId: vi.fn().mockResolvedValue(null),
             findByTenant: vi.fn().mockResolvedValue([]),
+            findBySessionId: vi.fn().mockResolvedValue([]),
             aggregateCostByTenant: vi.fn().mockResolvedValue([]),
             aggregateToolAnalytics: vi.fn().mockResolvedValue([]),
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            agentRunRepository
-        );
+        const harness = new AgentHarness(undefined, agentRunRepository);
 
+        const tools = (await mcpClient.listTools()).tools;
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -136,9 +130,12 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
             context,
             llmProvider,
             mcpClient,
-            tools: (await mcpClient.listTools()).tools,
-            systemInstructions: investigationPlan!.systemInstructions,
-            playbookIds: investigationPlan!.playbookIds,
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: investigationPlan!.systemInstructions,
+                tools,
+                metadata: { playbookIds: investigationPlan!.playbookIds },
+            },
         });
 
         expect(result.status).toBe('completed');
@@ -146,9 +143,9 @@ O pod catalog-svc-789 foi finalizado com Exit Code 137 por OOMKilled (Out Of Mem
         expect(result.toolCalls).toHaveLength(2);
         expect(result.toolCalls[0].toolName).toBe('get_pod_status');
         expect(result.toolCalls[1].toolName).toBe('get_cluster_events');
-        expect(result.playbookIds).toEqual(['kubernetes']);
+        expect(result.metadata?.playbookIds).toEqual(['kubernetes']);
 
-        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.playbookIds);
+        const extractedSummary = investigationEngine.extractSessionSummary(result.response, result.runId, result.metadata?.playbookIds as string[] | undefined);
         expect(extractedSummary).not.toBeNull();
         expect(extractedSummary!.serviceName).toBe('catalog-svc');
         expect(extractedSummary!.rootCauseHypothesis).toContain('Exit Code 137 por OOMKilled');

@@ -1,111 +1,135 @@
-# TODO — Fase 13: Login GitHub Copilot Nativo (Device Flow + SSE + Catálogo de Modelos)
+# TODO — Fase 13 (Roadmap 6.5): Separação Execução vs. Resolução (`AgentHarness`)
 
-> Checklist operacional de implementação para acompanhamento contínuo da Fase 13 (GitHub Copilot OAuth nativo + SSE + Catálogo de Modelos → **v1.4.0**).  
+> Checklist operacional de implementação para a refatoração arquitetural do `AgentHarness` (separação entre execução técnica e resolução de domínio).  
 > Marque `[x]` conforme cada item for concluído.  
-> Plano de referência: [github-copilot-oauth.md](docs/github-copilot-oauth.md) | Roadmap: [roadmap.md](docs/roadmap.md)  
-> Fase anterior: [Fase 12 Concluída](docs/release-notes-web-chat-webhook.md)  
+> Roadmap estratégico: [roadmap.md](roadmap.md) | Roadmap técnico: [docs/roadmap.md](docs/roadmap.md)  
+> **Branch intermediária:** `feature/harness-separation` (PRs nesta branch executam apenas a suíte de testes no CI)  
+> **Fase anterior:** Fase 12 — Webhook e Polling para Chat na Plataforma Web (Concluída ✅)
 
 ---
 
-## Fase 1: Domínio e Persistência Segura
+## Fase 1 — Limpeza Incremental de Fronteiras (`feature/harness-phase-1-boundaries`)
 
-**Branch:** `feature/github-copilot-oauth`  
-**Responsável:** `backend-specialist`  
-**Status:** Concluída ✅  
+**Branch:** `feature/harness-phase-1-boundaries` (base: `feature/harness-separation`)  
+**Status:** Concluída ✅
 
-### Implementação
-- [x] Atualizar `src/domain/LLMConfig.ts` para incluir `'github-copilot'` em `LLMProviderType` e tornar `apiKey?: string` opcional
-- [x] Criar entidade `src/domain/CopilotAuth.ts` (`workspaceId`, `userId`, `githubAccessToken`, `githubLogin`, `createdAt`, `updatedAt`)
-- [x] Criar interface `src/domain/ports/ICopilotAuthRepository.ts` (`save`, `findByWorkspaceId`, `deleteByWorkspaceId`, `ensureIndexes`)
-- [x] Criar `src/repositories/CopilotAuthRepository.ts` persistindo em `copilot_auths` com criptografia `AESEncryptionService` no contexto HKDF `'copilot'`
-- [x] Criar testes unitários em `src/repositories/CopilotAuthRepository.test.ts`
+### Sub-Fase 1A: Limpeza de `IAgentHarness`, `AgentDefinition` e `AbortSignal`
+- [x] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
+- [x] Remover `EvidenceLedger` e `playbookIds` de `src/domain/ports/IAgentHarness.ts` e introduzir `AgentDefinition`, `signal?: AbortSignal` e `metadata?: Record<string, unknown>`
+- [x] Atualizar `src/harness/AgentHarness.ts` para resolver `input.agent` (`AgentDefinition`), tratar `AbortSignal` (`cancelled`) e distinguir `timeout` sem `gracefulDrainExecuted`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para passar `agent: AgentDefinition` ao `harness.run(...)`
+- [x] Atualizar/adicionar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/AgentHarness.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - limpar contrato IAgentHarness, introduzir AgentDefinition e suporte a AbortSignal`)
 
-### Verificação
-- [x] `npx vitest run src/repositories/CopilotAuthRepository.test.ts` aprovado (1 arquivo, 5 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+### Sub-Fase 1B: Extração de `getToolTargetKey` para estratégia injetável
+- [x] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`
+- [x] Criar `src/harness/DefaultToolDeduplicationStrategy.ts` (sem chaves hardcoded de domínio/infra)
+- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.ts` movendo as heurísticas de `getToolTargetKey`
+- [x] Atualizar `src/harness/AgentHarness.ts` e `src/config/container.ts` para injetar `IToolDeduplicationStrategy`
+- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.test.ts` e atualizar `src/harness/AgentHarness.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - extrair getToolTargetKey para estrategia injetavel de deduplicacao de ferramentas`)
+
+### Sub-Fase 1C: Movimentação de `InvestigationEngine` para `src/domain/workflows/`
+- [x] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`
+- [x] Atualizar imports em `src/config/container.ts`, `src/usecases/ProcessAgentResponseUseCase.ts` e suítes de teste
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - mover InvestigationEngine de src/harness para src/domain/workflows`)
+
+### Sub-Fase 1D: Teste Arquitetural de Fronteira & Fechamento da Fase 1
+- [x] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - adicionar teste arquitetural de fronteira do AgentHarness e concluir Fase 1`)
 
 ---
 
-## Fase 2: Device Flow no Backend + SSE/Status
+## Fase 2 — Extração da Camada `AgentOrchestration` (`feature/harness-phase-2-orchestration`)
 
-**Branch:** `feature/github-copilot-oauth`  
-**Responsável:** `backend-specialist`  
+**Branch:** `feature/harness-phase-2-orchestration` (base: `feature/harness-separation`)  
 **Depende de:** Fase 1  
-**Status:** Concluída ✅  
+**Status:** Concluída ✅
 
-### Implementação
-- [x] Criar `src/infrastructure/llm/GitHubDeviceAuthService.ts` com início de Device Flow (`POST https://github.com/login/device/code`), sessão temporária no Redis (`copilot:device:{sessionId}`), polling em background (`authorization_pending`, `slow_down`, `expired_token`, `access_denied`), `EventEmitter` para SSE, isolamento por `workspaceId`, `getConnectionStatus`, `disconnect` e `dispose()`
-- [x] Criar `src/controllers/CopilotAuthController.ts` com `authorizeWorkspace`, `startDeviceFlow`, `getDeviceStatus`, `streamDeviceEvents` (SSE com heartbeat e encerramento automático em estado terminal), `getConnectionStatus` e `disconnect`
-- [x] Criar `src/api/copilotAuthRouter.ts` protegendo as rotas com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')` e `auditLogger`
-- [x] Criar testes unitários em `src/infrastructure/llm/GitHubDeviceAuthService.test.ts` e `src/controllers/CopilotAuthController.test.ts`
+### Sub-Fase 2A: Camada `src/orchestration/` (`IAgentOrchestrator`, `MemoryContextCoordinator` e `AgentOrchestrator`)
+- [x] Criar `src/domain/ports/IAgentOrchestrator.ts` com `AgentOrchestrationInput`, `AgentOrchestrationResult` e `IAgentOrchestrator`
+- [x] Criar `src/orchestration/MemoryContextCoordinator.ts` encapsulando busca híbrida/vetorial, rerank, `IContextAssembler`, `IShortTermMemory` e promoção assíncrona
+- [x] Criar `src/orchestration/AgentOrchestrator.ts` coordenando `InvestigationEngine`, descoberta contextual de ferramentas, `MemoryContextCoordinator`, `IAgentHarness` e pós-processamento (`SessionSummary`)
+- [x] Criar testes unitários em `src/orchestration/MemoryContextCoordinator.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - criar camada AgentOrchestration com MemoryContextCoordinator e AgentOrchestrator`)
 
-### Verificação
-- [x] `npx vitest run src/infrastructure/llm/GitHubDeviceAuthService.test.ts src/controllers/CopilotAuthController.test.ts` aprovado (2 arquivos, 20 testes)
-- [x] `npm run build` compila com 0 erros TypeScript strict
+### Sub-Fase 2B: Remoção de Memory 2.0 do `AgentHarness` (Executor Puro)
+- [x] Adicionar `preAssembledContext?: boolean` em `src/domain/ports/IAgentHarness.ts`
+- [x] Remover dependências de memória (`IMemoryRepository`, `IShortTermMemory`, `IMemoryReranker`, `IEmbeddingProvider`, `IContextAssembler`) de `src/harness/AgentHarness.ts`
+- [x] Atualizar `src/config/container.ts`, `src/harness/AgentHarness.test.ts` e testes de integração (`HybridMemoryLifecycle`, `AgentHarness.integration`, etc.)
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - remover acoplamento de Memory 2.0 do AgentHarness tornando-o executor puro`)
+
+### Sub-Fase 2C: Enxugamento de `ProcessAgentResponseUseCase` e atualização do `container.ts`
+- [x] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`
+- [x] Atualizar `src/config/container.ts` exportando `agentOrchestrator` e injetando-o em `ProcessAgentResponseUse`
+- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/HybridSessionLifecycle.integration.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - delegar resolucao do ProcessAgentResponseUseCase para AgentOrchestrator e atualizar container`)
+
+### Sub-Fase 2D: Testes Arquiteturais de Fronteira & Fechamento da Fase 2
+- [x] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteiras da camada AgentOrchestration e concluir Fase 2`)
 
 ---
 
-## Fase 3: Token Exchange, `CopilotAdapter`, `LLMFactory` e Catálogo de Modelos
+## Fase 3 — Padronização de Contratos, Contexto e Observabilidade (`feature/harness-phase-3-contracts`)
 
-**Branch:** `feature/github-copilot-oauth`  
-**Responsável:** `backend-specialist`  
+**Branch:** `feature/harness-phase-3-contracts` (base: `feature/harness-separation`)  
 **Depende de:** Fase 2  
-**Status:** Concluída ✅  
+**Status:** Concluída ✅
 
-### Implementação
-- [x] Criar `src/infrastructure/llm/CopilotTokenService.ts` (`CopilotNotConnectedError`, `ICopilotTokenProvider`, cache Redis `copilot:token:{workspaceId}` com margem de expiração e troca em `copilot_internal/v2/token`)
-- [x] Criar `src/infrastructure/llm/CopilotAdapter.ts` implementando `ILLMProvider` (`providerName = 'github-copilot'`) com SDK OpenAI, headers Copilot, tool calls e 1 retry automático em `401`
-- [x] Atualizar `src/infrastructure/llm/LLMFactory.ts` (`configureCopilotTokenService`, `resetCopilotTokenService`, `case 'github-copilot'`) e `src/usecases/ProcessAgentResponseUseCase.ts`
-- [x] Criar `src/infrastructure/llm/CopilotModelCatalogService.ts`, `src/controllers/LLMModelsController.ts` e `src/api/llmRouter.ts` (`GET /api/llm/copilot/:workspaceId/models`)
-- [x] Registrar dependências, routers (`copilotAuthRouter`, `llmRouter`) e `ensureIndexes` em `src/config/container.ts` e `src/app.ts`
-- [x] Criar testes unitários (`CopilotTokenService.test.ts`, `CopilotAdapter.test.ts`, `LLMFactory.test.ts`, `CopilotModelCatalogService.test.ts`, `LLMModelsController.test.ts`)
+### Sub-Fase 3A: Padronização de Contratos (`AgentContracts.ts` e `IAgentHarness.ts`)
+- [x] Criar `src/domain/contracts/AgentContracts.ts` com `AgentMessage`, `ToolDefinition`, `AgentExecutionContext` e helpers de serialização/normalização
+- [x] Atualizar `ToolCallRecord` em `src/domain/AgentRun.ts` com `callId?: string` e `iteration?: number`
+- [x] Atualizar `src/domain/ports/IAgentHarness.ts` com `runId`, `correlationId`, `partial`, `messages` e aliases `AgentExecutionRequest` / `AgentExecutionResult`
+- [x] Criar `src/domain/contracts/AgentContracts.test.ts` cobrindo serialização/desserialização, ordem de mensagens e `normalizeToolDefinition`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - padronizar contratos AgentMessage, ToolDefinition, AgentExecutionRequest e AgentExecutionResult`)
 
-### Verificação
-- [x] Testes unitários da Fase 3 (58 testes nos 6 arquivos), `npm run build` e `npm run test:unit` (95 arquivos, 809 testes) aprovados
+### Sub-Fase 3B: Propagação de `correlationId` / `runId` e Associação de `callId`
+- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts`, `src/orchestration/MemoryContextCoordinator.ts`, `src/orchestration/AgentOrchestrator.ts` e `src/usecases/ProcessAgentResponseUseCase.ts` para gerar e propagar `correlationId` e `runId`
+- [x] Atualizar `src/harness/AgentHarness.ts` para propagar `correlationId`/`runId`, gerar `callId` + `iteration` por tool call e preencher `partial` e `messages`
+- [x] Adicionar testes unitários em `src/harness/AgentHarness.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - propagar correlationId e runId ponta a ponta com associacao de callId nas tool calls`)
+
+### Sub-Fase 3C: Separação de Mensagens Técnicas LLM e Evidências de Domínio (`EvidenceLedger`)
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos
+- [x] Integrar `evidenceLedger?: EvidenceLedger` em `IAgentOrchestrator`, `AgentOrchestrator` e `ProcessAgentResponseUseCase`
+- [x] Criar `src/orchestration/ToolEvidenceExtractor.test.ts` e adicionar cobertura em `AgentOrchestrator.test.ts`
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - separar mensagens tecnicas LLM de evidencias de dominio com ToolEvidenceExtractor`)
+
+### Sub-Fase 3D: Validação de Fronteira de Contratos & Fechamento da Fase 3
+- [x] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteira de contratos padronizados e concluir Fase 3`)
 
 ---
 
-## Fase 4: Testes de Rota/Integração e Auditoria de Segurança
+## Fase 4 — Evolução das Estratégias de Agentes (`feature/harness-phase-4-strategies`)
 
-**Branch:** `feature/github-copilot-oauth`  
-**Responsáveis:** `test-engineer` + `security-auditor`  
+**Branch:** `feature/harness-phase-4-strategies` (base: `feature/harness-separation`)  
 **Depende de:** Fase 3  
-**Status:** Concluída ✅  
+**Status:** Concluída ✅
 
-### Implementação & Auditoria
-- [x] Criar `src/api/copilotAuthRouter.test.ts` (401, 403 cross-tenant e RBAC `Role.VIEWER`, 201 device, 200/404 status, SSE streaming e fechamento em `authorized`, 200 delete)
-- [x] Criar `src/api/llmRouter.test.ts` (401, 403 cross-tenant, 200 lista de modelos, 412 não conectado, 502 erro upstream)
-- [x] Auditar isolamento multi-tenant, criptografia AES-256-GCM HKDF `'copilot'` e ausência de vazamento de tokens em logs/SSE/respostas HTTP, corrigindo achados High/Medium/Low (`workspaceId` obrigatório em `LLMFactory` e propagado nos workers `EvaluationWorker` e `MemoryPromotionWorker`, `requireRole(Role.ADMIN)` nas rotas mutantes, `authRateLimiter` isolado em `/api/auth/login`, correção TOCTOU no SSE, timeout `AbortSignal` e validação de `apiEndpoint`)
-- [x] Executar `python .agents/skills/vulnerability-scanner/scripts/security_scan.py .` e `python .agents/skills/lint-and-validate/scripts/lint_runner.py .`
+### Sub-Fase 4A: Registro Declarativo de Agentes (`AgentDefinitionRegistry`)
+- [x] Criar `src/orchestration/AgentDefinitionRegistry.ts` registrando `support-default`, `sre-investigation`, `incident-triage` e `session-summarizer`
+- [x] Integrar `AgentDefinitionRegistry` ao `src/orchestration/AgentOrchestrator.ts`
+- [x] Criar testes unitários em `src/orchestration/AgentDefinitionRegistry.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - criar AgentDefinitionRegistry com definicoes declarativas de agentes`)
 
-### Verificação
-- [x] `npm run test:unit` (97 arquivos, 829 testes) e `npm run build` aprovados sem regressões
+### Sub-Fase 4B: `EvidenceSufficiencyEvaluator` e Evolução do `PlaybookRegistry`
+- [x] Adicionar `getByDomain` e `listIds` em `src/domain/workflows/PlaybookRegistry.ts`
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.ts` avaliando cobertura e confiança de evidências (`high`, `medium`, `low`, `insufficient`)
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.test.ts` e expandir `src/domain/workflows/PlaybookRegistry.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - implementar EvidenceSufficiencyEvaluator e evoluir PlaybookRegistry`)
 
----
+### Sub-Fase 4C: Integração da Suficiência e Especializações no `AgentOrchestrator` + Teste E2E
+- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts` com `agentId?: string` e `evidenceSufficiency?: EvidenceSufficiencyReport`
+- [x] Integrar seleção de `agentId` e avaliação de suficiência no `src/orchestration/AgentOrchestrator.ts`
+- [x] Criar teste de integração `src/orchestration/AgentStrategies.integration.test.ts` reutilizando um único `AgentHarness` puro
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261209 - integrar EvidenceSufficiencyEvaluator e agentes especializados no AgentOrchestrator`)
 
-## Fase 5: Subversionamento (`v1.4.0`) e Documentação
-
-**Branch:** `feature/github-copilot-oauth`  
-**Responsável:** `documentation-writer`  
-**Depende de:** Fase 4  
-**Status:** Concluída ✅  
-
-### Implementação
-- [x] Atualizar versão para `1.4.0` em `package.json` e `package-lock.json` e validar `src/config/version.test.ts`
-- [x] Atualizar `.env.example` com `github-copilot` e `GITHUB_COPILOT_CLIENT_ID`
-- [x] Atualizar `features.md`, `architecture.md` e `docs/api.md` com os novos provedores, fluxo Device Flow + SSE e contratos HTTP
-- [x] Criar release notes em `docs/release-notes-github-copilot-oauth.md`
-- [x] Marcar `TODO.md` e `docs/github-copilot-oauth.md` como concluídos e rodar validação final (`npm run build`, `npm run test:unit`)
-
----
-
-## Definition of Done (Fase 13 — v1.4.0)
-
-- [x] Frontend inicia autorização GitHub Copilot via Device Flow (`POST /api/auth/copilot/:workspaceId/device`) e recebe confirmação em tempo real via SSE (`GET .../events`)
-- [x] `githubAccessToken` armazenado criptografado com AES-256-GCM (contexto HKDF `'copilot'`) e bearer token do Copilot cacheado no Redis com renovação automática
-- [x] Endpoint `GET /api/llm/copilot/:workspaceId/models` lista modelos disponíveis na conta Copilot autenticada
-- [x] `CopilotAdapter` integrado à `LLMFactory` e `ProcessAgentResponseUseCase` para workspaces com `provider: 'github-copilot'`
-- [x] Versão elevada para `1.4.0`, documentações (`features.md`, `architecture.md`, `docs/api.md`, `docs/release-notes-github-copilot-oauth.md`) atualizadas e suíte unitária + build 100% aprovados
+### Sub-Fase 4D: Verificação de Intocabilidade do `AgentHarness`, Atualização do Roadmap & Fechamento
+- [x] Verificar que `src/harness/AgentHarness.ts` não sofreu nenhuma alteração na Fase 4 (`git diff`)
+- [x] Atualizar `roadmap.md` marcando Fase 6.5 como Concluída ✅ e Fase 7 como Próximo Foco
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261209 - concluir Fase 4 e atualizar TODO e roadmap com encerramento da Fase 6.5`)
 
 ---
 
@@ -118,8 +142,8 @@
 - [x] Tarefa 2 (T2): Suporte ao canal `web:` no `ProcessAgentResponseUseCase` e `SessionTimeoutSweeper`
 - [x] Tarefa 3 (T3): `WebChatController` (Webhook de Envio + Polling REST)
 - [x] Tarefa 4 (T4): `webChatRouter`, `container.ts` e `app.ts`
-- [x] Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança (`87` arquivos, `754` testes aprovados)
-- [x] Tarefa 6 (T6): Documentação de API, `architecture.md`, `features.md` e Release Notes
+- [x] Tarefa 5 (T5): Testes de Rota/Integração e Auditoria de Segurança
+- [x] Tarefa 6 (T6): Documentação de API, Release Notes e Fechamento
 - [x] Documento consolidado: [docs/release-notes-web-chat-webhook.md](docs/release-notes-web-chat-webhook.md)
 </details>
 

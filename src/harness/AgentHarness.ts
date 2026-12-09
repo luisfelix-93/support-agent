@@ -1,19 +1,17 @@
 import crypto from "crypto";
 import type { IAgentHarness, AgentRunInput, AgentRunResult } from "../domain/ports/IAgentHarness.js";
-import type { IShortTermMemory } from "../domain/ports/IShortTermMemory.js";
-import type { IContextAssembler } from "../domain/ports/IContextAssembler.js";
-import type { IMemoryRepository } from "../domain/ports/IMemoryRepository.js";
 import type { IQueueService } from "../domain/ports/IQueueService.js";
-import type { IEmbeddingProvider } from "../domain/ports/IEmbeddingProvider.js";
 import type { IAgentRunRepository } from "../domain/ports/IAgentRunRepository.js";
-import type { IMemoryReranker } from "../domain/ports/IMemoryReranker.js";
-import type { Memory } from "../domain/Memory.js";
 import { AgentRun, type ToolCallRecord } from "../domain/AgentRun.js";
 import type { LLMCallRecord } from "../domain/LLMCallRecord.js";
 import { calculateCost } from "../domain/pricing/LLMPricingTable.js";
+import { ChatContext } from "../domain/ChatContext.js";
 import { Message } from "../domain/Message.js";
+import { toAgentMessage } from "../domain/contracts/AgentContracts.js";
 import { ExecutionPolicy } from "./ExecutionPolicy.js";
 import { ToolOutputSanitizer } from "./ToolOutputSanitizer.js";
+import type { IToolDeduplicationStrategy } from "../domain/ports/IToolDeduplicationStrategy.js";
+import { DefaultToolDeduplicationStrategy } from "./DefaultToolDeduplicationStrategy.js";
 import { logger } from "../config/logger.js";
 import {
     agentRunsTotal,
@@ -23,8 +21,7 @@ import {
 } from "../infrastructure/metrics/AgentMetrics.js";
 import {
     agentLlmTokensTotal,
-    agentRunCostUsd,
-    agentContextUtilization
+    agentRunCostUsd
 } from "../infrastructure/metrics/EvaluationMetrics.js";
 import { withSpan } from "../infrastructure/tracing/TracerProvider.js";
 import { CircuitBreakerOpenError } from "../infrastructure/resilience/CircuitBreaker.js";
@@ -58,75 +55,13 @@ export function getToolCallSignature(toolCall: { name: string; parameters?: Reco
     }
 }
 
-export function getToolTargetKey(toolCall: { name: string; parameters?: Record<string, unknown> }): string {
-    const name = toolCall.name || '';
-    const params = toolCall.parameters ?? {};
-
-    // 1. Chaves de recursos específicos conhecidos (alvo primário)
-    const targetKeys = [
-        'table_name', 'table',
-        'query',
-        'collection_name', 'collection',
-        'pod_name', 'pod',
-        'deployment_name', 'deployment',
-        'service_name', 'service',
-        'namespace',
-        'url', 'endpoint', 'path',
-        'id'
-    ];
-
-    for (const key of targetKeys) {
-        if (params[key] !== undefined && params[key] !== null && String(params[key]).trim() !== '') {
-            const normalizedVal = String(params[key]).trim().toLowerCase().replace(/\s+/g, ' ');
-            return `${name}:${key}=${normalizedVal}`;
-        }
-    }
-
-    // 2. Se não houver chave de recurso explícita, normaliza excluindo parâmetros puramente cosméticos/secundários
-    const ignoredCosmeticKeys = new Set([
-        'output_format',
-        'format',
-        'max_rows',
-        'limit',
-        'step',
-        'since_minutes',
-        'timeout',
-        'pretty',
-        'verbose',
-        'schema_name'
-    ]);
-
-    const filteredParams: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(params)) {
-        if (!ignoredCosmeticKeys.has(k)) {
-            filteredParams[k] = v;
-        }
-    }
-
-    if (Object.keys(filteredParams).length > 0) {
-        try {
-            const sorted = sortKeysRecursively(filteredParams);
-            return `${name}:${JSON.stringify(sorted)}`;
-        } catch {
-            return `${name}:${JSON.stringify(filteredParams)}`;
-        }
-    }
-
-    // 3. Ferramentas sem parâmetros ou apenas com parâmetros cosméticos (ex.: list_my_integrations)
-    return name;
-}
-
 export class AgentHarness implements IAgentHarness {
     constructor(
-        private readonly contextAssembler: IContextAssembler,
-        private readonly shortTermMemory?: IShortTermMemory,
         private readonly executionPolicy: ExecutionPolicy = new ExecutionPolicy(),
-        private readonly memoryRepository?: IMemoryRepository,
-        private readonly queueService?: IQueueService,
-        private readonly embeddingProvider?: IEmbeddingProvider,
         private readonly agentRunRepository?: IAgentRunRepository,
-        private readonly memoryReranker?: IMemoryReranker,
-        private readonly toolOutputSanitizer: ToolOutputSanitizer = new ToolOutputSanitizer()
+        private readonly queueService?: IQueueService,
+        private readonly toolOutputSanitizer: ToolOutputSanitizer = new ToolOutputSanitizer(),
+        private readonly toolDeduplicationStrategy: IToolDeduplicationStrategy = new DefaultToolDeduplicationStrategy()
     ) {}
 
     async run(input: AgentRunInput): Promise<AgentRunResult> {
@@ -140,15 +75,21 @@ export class AgentHarness implements IAgentHarness {
                 },
             },
             async (rootSpan) => {
-                const runId = crypto.randomUUID();
+                const runId = input.runId ?? crypto.randomUUID();
+                const correlationId = input.correlationId ?? runId;
                 rootSpan.setAttribute('agent.run_id', runId);
+                rootSpan.setAttribute('app.correlation_id', correlationId);
                 if (input.sessionId) {
                     rootSpan.setAttribute('agent.session_id', input.sessionId);
                 }
                 const startTime = Date.now();
-                const log = baseLog.child({ runId, tenantId: input.tenantId, threadId: input.threadId, sessionId: input.sessionId });
+                const log = baseLog.child({ runId, correlationId, tenantId: input.tenantId, threadId: input.threadId, sessionId: input.sessionId });
 
                 log.info('Iniciando execução do Agent Harness.');
+
+                const resolvedSystemInstructions = input.agent?.systemInstructions ?? input.systemInstructions;
+                const resolvedTools = (input.agent?.tools ?? input.tools) as any[] | undefined;
+                const resolvedMetadata = input.agent?.metadata ?? input.metadata;
 
                 const run = new AgentRun(
                     runId,
@@ -164,16 +105,29 @@ export class AgentHarness implements IAgentHarness {
                     input.sessionId
                 );
                 run.userMessage = input.userMessage;
-                if (input.playbookIds && input.playbookIds.length > 0) {
-                    run.playbookIds = [...input.playbookIds];
+                const rawPlaybookIds = resolvedMetadata?.playbookIds;
+                if (Array.isArray(rawPlaybookIds) && rawPlaybookIds.length > 0) {
+                    run.playbookIds = rawPlaybookIds.filter((id): id is string => typeof id === 'string');
                 }
 
                 let finalResponseText = '';
-                let status: 'completed' | 'failed' | 'max_iterations' = 'completed';
+                let status: 'completed' | 'failed' | 'max_iterations' | 'cancelled' | 'timeout' = 'completed';
 
                 let timeoutTriggered = false;
+                let cancelledTriggered = Boolean(input.signal?.aborted);
                 let gracefulDrainExecuted = false;
                 const abortController = new AbortController();
+                if (cancelledTriggered) {
+                    abortController.abort();
+                }
+
+                const onExternalAbort = () => {
+                    cancelledTriggered = true;
+                    abortController.abort();
+                    log.warn('Execução do AgentHarness cancelada via AbortSignal.');
+                };
+                input.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
                 const globalTimeoutTimer = setTimeout(() => {
                     timeoutTriggered = true;
                     abortController.abort();
@@ -181,20 +135,33 @@ export class AgentHarness implements IAgentHarness {
                 }, this.executionPolicy.maxRunTimeMs);
 
                 const generateLlmWithTimeout = async (ctx: any, tools?: any[], customTimeoutMs?: number) => {
+                    if (cancelledTriggered || input.signal?.aborted) {
+                        cancelledTriggered = true;
+                        throw new Error('Execução cancelada via AbortSignal.');
+                    }
                     let timer: NodeJS.Timeout | undefined;
+                    let abortListener: (() => void) | undefined;
                     const timeoutMs = customTimeoutMs !== undefined ? customTimeoutMs : this.executionPolicy.llmTimeoutMs;
                     const timeoutPromise = new Promise<never>((_, reject) => {
                         timer = setTimeout(() => {
                             reject(new Error(`Timeout de ${timeoutMs}ms no LLM`));
                         }, timeoutMs);
                     });
+                    const abortPromise = new Promise<never>((_, reject) => {
+                        abortListener = () => reject(new Error('Execução cancelada via AbortSignal.'));
+                        input.signal?.addEventListener('abort', abortListener, { once: true });
+                    });
 
                     const callStartTime = Date.now();
                     try {
-                        const response = await Promise.race([
+                        const races: Promise<any>[] = [
                             input.llmProvider.generateResponse(ctx, tools),
                             timeoutPromise,
-                        ]);
+                        ];
+                        if (input.signal) {
+                            races.push(abortPromise);
+                        }
+                        const response = await Promise.race(races);
                         const latencyMs = Date.now() - callStartTime;
 
                         const provider = input.llmProvider.providerName || 'unknown';
@@ -229,6 +196,9 @@ export class AgentHarness implements IAgentHarness {
                         return response;
                     } finally {
                         if (timer) clearTimeout(timer);
+                        if (abortListener && input.signal) {
+                            input.signal.removeEventListener('abort', abortListener);
+                        }
                     }
                 };
 
@@ -244,87 +214,73 @@ export class AgentHarness implements IAgentHarness {
                 };
 
                 try {
-                    // 1. Recuperação de Memórias de Longo Prazo e Semântica (Fase 4 & 6)
-                    let relevantMemories: Memory[] = [];
-                    if (this.memoryRepository && input.userMessage) {
-                        try {
-                            let queryVector: number[] | undefined;
-                            if (this.embeddingProvider) {
-                                try {
-                                    queryVector = await this.embeddingProvider.generateEmbedding(input.userMessage);
-                                } catch (embErr) {
-                                    log.warn({ err: embErr }, 'Falha ao gerar embedding da mensagem do usuário. Usando busca textual.');
-                                }
-                            }
+                    if (cancelledTriggered) {
+                        const durationMs = Date.now() - startTime;
+                        status = 'cancelled';
+                        finalResponseText = 'Execução cancelada pelo chamador.';
+                        run.finalResponse = finalResponseText;
+                        run.finish('cancelled');
+                        rootSpan.setAttribute('agent.status', 'cancelled');
 
-                            relevantMemories = await withSpan(
-                                'agent.long_term_memory.search',
-                                {
-                                    attributes: {
-                                        'app.tenant_id': input.tenantId,
-                                        'app.workspace_id': input.workspaceId,
-                                        'agent.has_vector': !!queryVector,
-                                    },
-                                },
-                                async () => {
-                                    if (typeof this.memoryRepository!.searchHybrid === 'function') {
-                                        const hybridResults = await this.memoryRepository!.searchHybrid({
-                                            tenantId: input.tenantId,
-                                            workspaceId: input.workspaceId,
-                                            query: input.userMessage!,
-                                            vector: queryVector,
-                                            limit: 5,
-                                        });
+                        if (this.agentRunRepository) {
+                            await this.agentRunRepository.save(run).catch(err => {
+                                log.error({ err, runId }, 'Erro ao persistir AgentRun cancelado.');
+                            });
+                        }
 
-                                        if (this.memoryReranker) {
-                                            const reranked = await this.memoryReranker.rerank(hybridResults, input.userMessage!);
-                                            return reranked.map(r => r.memory);
-                                        }
-                                        return hybridResults.map(r => r.memory);
-                                    }
+                        agentRunsTotal.inc({ tenantId: input.tenantId, status: 'cancelled' });
+                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: 'cancelled' }, durationMs / 1000);
 
-                                    return this.memoryRepository!.searchRelevant({
-                                        tenantId: input.tenantId,
-                                        workspaceId: input.workspaceId,
-                                        query: input.userMessage,
-                                        vector: queryVector,
-                                        limit: 5,
-                                    });
-                                }
+                        return {
+                            runId,
+                            correlationId,
+                            response: finalResponseText,
+                            iterations: run.iterations,
+                            toolCalls: run.toolCalls,
+                            status: 'cancelled',
+                            partial: true,
+                            messages: input.context.messages.map(toAgentMessage),
+                            durationMs,
+                            metadata: resolvedMetadata,
+                            tokens: {
+                                inputTokens: run.totalInputTokens,
+                                outputTokens: run.totalOutputTokens,
+                                totalTokens: run.totalTokens,
+                                costUsd: run.costUsd,
+                            },
+                        };
+                    }
+
+                    // 1. Preparação isolada do contexto técnico de execução
+                    const workingMessages = [...input.context.messages];
+                    if (!input.preAssembledContext && resolvedSystemInstructions) {
+                        const hasSystemInstruction = workingMessages.some(
+                            m => m.role === 'system' && m.content === resolvedSystemInstructions
+                        );
+                        if (!hasSystemInstruction) {
+                            workingMessages.unshift(
+                                new Message(crypto.randomUUID(), 'system', resolvedSystemInstructions)
                             );
-                        } catch (memError) {
-                            log.warn({ err: memError }, 'Falha ao buscar memórias de longo prazo. Continuando sem memórias.');
                         }
                     }
 
-                    // 2. Context Assembly com Token Budgeting e Memórias Injetadas
-                    const assembledContext = await withSpan(
-                        'agent.context_assembly',
-                        {
-                            attributes: {
-                                'agent.max_context_tokens': this.executionPolicy.maxContextTokens,
-                                'agent.memories_count': relevantMemories.length,
-                            },
-                        },
-                        async () => {
-                            return this.contextAssembler.assemble(input.context, {
-                                maxTokens: this.executionPolicy.maxContextTokens,
-                                memories: relevantMemories,
-                                systemInstructions: input.systemInstructions,
-                            });
-                        }
+                    const assembledContext = new ChatContext(
+                        input.context.threadID,
+                        input.context.workspaceId,
+                        workingMessages,
+                        input.context.estimatedTokens
                     );
 
-                    run.memoriesInjected = relevantMemories.length;
-                    const budget = this.executionPolicy.maxContextTokens;
-                    const usedTokens = assembledContext.estimatedTokens ?? (assembledContext.messages.reduce((acc, m) => acc + Math.ceil(m.content.length / 4), 0));
-                    const utilization = budget > 0 ? Math.min(1, Math.round((usedTokens / budget) * 100) / 100) : 0;
-                    run.contextUtilization = utilization;
-                    agentContextUtilization.observe({ tenantId: input.tenantId }, utilization);
+                    if (typeof resolvedMetadata?.memoriesInjected === 'number') {
+                        run.memoriesInjected = resolvedMetadata.memoriesInjected;
+                    }
+                    if (typeof resolvedMetadata?.contextUtilization === 'number') {
+                        run.contextUtilization = resolvedMetadata.contextUtilization;
+                    }
 
                     // Fallback imediato se o Circuit Breaker do MCP já estiver aberto antes da chamada
                     const cbInitiallyOpen = isCircuitBreakerOpen(input.mcpClient);
-                    const initialTools = cbInitiallyOpen ? [] : input.tools;
+                    const initialTools = cbInitiallyOpen ? [] : resolvedTools;
 
                     if (cbInitiallyOpen) {
                         log.warn('Circuit Breaker do MCP está aberto. Ignorando ferramentas e respondendo com LLM puro.');
@@ -356,7 +312,8 @@ export class AgentHarness implements IAgentHarness {
                     while (
                         currentDecision.type === 'tool_call' &&
                         this.executionPolicy.shouldContinue(iteration) &&
-                        !timeoutTriggered
+                        !timeoutTriggered &&
+                        !cancelledTriggered
                     ) {
                         const elapsedMs = Date.now() - startTime;
                         const remainingMs = this.executionPolicy.maxRunTimeMs - elapsedMs;
@@ -403,7 +360,7 @@ export class AgentHarness implements IAgentHarness {
 
                         const toolCall = currentDecision.tool;
                         const signature = getToolCallSignature(toolCall);
-                        const targetKey = getToolTargetKey(toolCall);
+                        const targetKey = this.toolDeduplicationStrategy.getTargetKey(toolCall);
 
                         let isStagnated = false;
 
@@ -463,8 +420,9 @@ export class AgentHarness implements IAgentHarness {
 
                         iteration++;
                         run.iterations = iteration;
+                        const callId = crypto.randomUUID();
 
-                        log.info({ iteration, tool: toolCall.name }, 'LLM solicitou chamada de ferramenta.');
+                        log.info({ iteration, callId, tool: toolCall.name }, 'LLM solicitou chamada de ferramenta.');
                         agentToolCallsTotal.inc({ tenantId: input.tenantId, tool: toolCall.name });
 
                         const toolStartTime = Date.now();
@@ -478,6 +436,7 @@ export class AgentHarness implements IAgentHarness {
                                 {
                                     attributes: {
                                         'agent.tool_name': toolCall.name,
+                                        'agent.tool_call_id': callId,
                                         'agent.iteration': iteration,
                                     },
                                 },
@@ -485,7 +444,7 @@ export class AgentHarness implements IAgentHarness {
                             );
                         } catch (err: any) {
                             toolError = err?.message ?? (typeof err === 'string' ? err : JSON.stringify(err));
-                            log.error({ err, tool: toolCall.name }, 'Erro ao executar ferramenta via MCP.');
+                            log.error({ err, callId, tool: toolCall.name }, 'Erro ao executar ferramenta via MCP.');
                             toolResult = { error: `Falha na execução da ferramenta: ${toolError}` };
 
                             if (err instanceof CircuitBreakerOpenError || err?.name === 'CircuitBreakerOpenError') {
@@ -495,6 +454,8 @@ export class AgentHarness implements IAgentHarness {
 
                         const toolDurationMs = Date.now() - toolStartTime;
                         const record: ToolCallRecord = {
+                            callId,
+                            iteration,
                             toolName: toolCall.name,
                             args: toolCall.parameters as Record<string, unknown>,
                             result: toolResult,
@@ -535,7 +496,7 @@ export class AgentHarness implements IAgentHarness {
                             new Message(crypto.randomUUID(), 'system', sanitizedToolOutput)
                         );
 
-                        if (timeoutTriggered) {
+                        if (timeoutTriggered || cancelledTriggered) {
                             break;
                         }
 
@@ -590,15 +551,19 @@ export class AgentHarness implements IAgentHarness {
                                         'agent.iteration': iteration,
                                     },
                                 },
-                                async () => generateLlmWithTimeout(assembledContext, input.tools)
+                                async () => generateLlmWithTimeout(assembledContext, resolvedTools)
                             );
                         }
                     }
 
-                    // 4. Resolução da resposta final, timeout global ou fallback de iterações
-                    if (timeoutTriggered && !gracefulDrainExecuted) {
+                    // 4. Resolução da resposta final, cancelamento, timeout global ou fallback de iterações
+                    if (cancelledTriggered) {
+                        log.warn('Execução do AgentHarness cancelada via AbortSignal.');
+                        status = 'cancelled';
+                        finalResponseText = finalResponseText || 'Execução cancelada pelo chamador.';
+                    } else if (timeoutTriggered && !gracefulDrainExecuted) {
                         log.warn('Execução do AgentHarness abortada por atingir timeout global.');
-                        status = 'failed';
+                        status = 'timeout';
                         finalResponseText = finalResponseText || 'Tempo limite de execução atingido. A operação foi interrompida.';
                     } else if (finalResponseText) {
                         // já definido pelo fallback de circuit breaker, detector de loop ou graceful drain
@@ -633,41 +598,7 @@ export class AgentHarness implements IAgentHarness {
                     rootSpan.setAttribute('agent.total_tokens', run.totalTokens);
                     rootSpan.setAttribute('agent.cost_usd', run.costUsd);
 
-                    // 5. Salva o contexto atualizado na Short-Term Memory (Redis)
-                    if (this.shortTermMemory && finalResponseText) {
-                        assembledContext.addMessage(
-                            new Message(crypto.randomUUID(), 'assistant', finalResponseText)
-                        );
-                        await withSpan(
-                            'agent.short_term_memory.save',
-                            async () => {
-                                await this.shortTermMemory!.set(
-                                    input.workspaceId,
-                                    input.threadId,
-                                    assembledContext.messages
-                                );
-                            }
-                        );
-                    }
-
-                    // 6. Promoção Assíncrona de Memória (BullMQ) - Não bloqueia resposta ao usuário
-                    if (this.queueService && finalResponseText && status === 'completed') {
-                        const messagesPayload = assembledContext.messages.map(m => ({
-                            role: m.role,
-                            content: m.content,
-                        }));
-
-                        this.queueService.dispatchMemoryPromotion(
-                            input.tenantId,
-                            input.workspaceId,
-                            input.threadId,
-                            messagesPayload
-                        ).catch(err => {
-                            log.error({ err }, 'Erro ao enfileirar job de promoção de memória.');
-                        });
-                    }
-
-                    // 7. Persistência do AgentRun no MongoDB
+                    // 5. Persistência do AgentRun no MongoDB
                     if (this.agentRunRepository) {
                         await this.agentRunRepository.save(run).catch(err => {
                             log.error({ err, runId }, 'Erro ao persistir AgentRun.');
@@ -710,14 +641,19 @@ export class AgentHarness implements IAgentHarness {
 
                     log.info({ durationMs, iterations: run.iterations, status }, 'Execução do Agent Harness concluída.');
 
+                    const isPartial = gracefulDrainExecuted || status === 'max_iterations' || status === 'timeout' || status === 'cancelled';
+
                     return {
                         runId,
+                        correlationId,
                         response: finalResponseText,
                         iterations: run.iterations,
                         toolCalls: run.toolCalls,
                         status,
+                        partial: isPartial,
+                        messages: assembledContext.messages.map(toAgentMessage),
                         durationMs,
-                        playbookIds: input.playbookIds,
+                        metadata: resolvedMetadata,
                         tokens: {
                             inputTokens: run.totalInputTokens,
                             outputTokens: run.totalOutputTokens,
@@ -728,6 +664,46 @@ export class AgentHarness implements IAgentHarness {
                 } catch (error: any) {
                     const durationMs = Date.now() - startTime;
                     const errorMessage = error?.message ?? String(error);
+                    if (cancelledTriggered || (timeoutTriggered && !gracefulDrainExecuted)) {
+                        const terminalStatus = cancelledTriggered ? 'cancelled' : 'timeout';
+                        const terminalResponse = cancelledTriggered
+                            ? 'Execução cancelada pelo chamador.'
+                            : 'Tempo limite de execução atingido. A operação foi interrompida.';
+                        run.finalResponse = terminalResponse;
+                        run.finish(terminalStatus);
+                        rootSpan.setAttribute('agent.status', terminalStatus);
+
+                        if (this.agentRunRepository) {
+                            await this.agentRunRepository.save(run).catch(err => {
+                                log.error({ err, runId }, 'Erro ao persistir AgentRun interrompido.');
+                            });
+                        }
+
+                        log.warn({ durationMs, status: terminalStatus }, 'Execução do Agent Harness interrompida.');
+
+                        agentRunsTotal.inc({ tenantId: input.tenantId, status: terminalStatus });
+                        agentRunDurationSeconds.observe({ tenantId: input.tenantId, status: terminalStatus }, durationMs / 1000);
+
+                        return {
+                            runId,
+                            correlationId,
+                            response: terminalResponse,
+                            iterations: run.iterations,
+                            toolCalls: run.toolCalls,
+                            status: terminalStatus,
+                            partial: true,
+                            messages: input.context.messages.map(toAgentMessage),
+                            durationMs,
+                            metadata: resolvedMetadata,
+                            tokens: {
+                                inputTokens: run.totalInputTokens,
+                                outputTokens: run.totalOutputTokens,
+                                totalTokens: run.totalTokens,
+                                costUsd: run.costUsd,
+                            },
+                        };
+                    }
+
                     run.finish('failed', errorMessage);
                     rootSpan.setAttribute('agent.status', 'failed');
                     rootSpan.setAttribute('agent.error', errorMessage);
@@ -746,12 +722,16 @@ export class AgentHarness implements IAgentHarness {
 
                     return {
                         runId,
+                        correlationId,
                         response: 'Ocorreu um erro ao processar sua solicitação.',
                         iterations: run.iterations,
                         toolCalls: run.toolCalls,
                         status: 'failed',
+                        partial: run.toolCalls.length > 0,
+                        messages: input.context.messages.map(toAgentMessage),
                         durationMs,
                         error: errorMessage,
+                        metadata: resolvedMetadata,
                         tokens: {
                             inputTokens: run.totalInputTokens,
                             outputTokens: run.totalOutputTokens,
@@ -761,6 +741,7 @@ export class AgentHarness implements IAgentHarness {
                     };
                 } finally {
                     clearTimeout(globalTimeoutTimer);
+                    input.signal?.removeEventListener('abort', onExternalAbort);
                 }
             }
         );

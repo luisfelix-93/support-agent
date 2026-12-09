@@ -6,13 +6,12 @@ import { LLMFactory } from "../infrastructure/llm/LLMFactory.js";
 import { IChatProvider } from "../domain/ports/IChatProvider.js";
 import { MCPHttpAdapter } from "../infrastructure/mcp/MCPHttpAdapter.js";
 import { CompositeMCPClient } from "../infrastructure/mcp/CompositeMCPClient.js";
-import type { IMCPClient, ToolFilterOptions } from "../domain/ports/IMCPClient.js";
+import type { IMCPClient } from "../domain/ports/IMCPClient.js";
 import type { MCPServerRegistration } from "../domain/MCPServerRegistration.js";
 import type { ToolGovernanceService } from "../services/ToolGovernanceService.js";
 import { CircuitBreaker } from "../infrastructure/resilience/CircuitBreaker.js";
 import { ISpaceMappingRepository } from "../domain/ports/ISpaceMappingRepository.js";
-import { IAgentHarness } from "../domain/ports/IAgentHarness.js";
-import type { InvestigationEngine } from "../harness/InvestigationEngine.js";
+import type { IAgentOrchestrator } from "../domain/ports/IAgentOrchestrator.js";
 import type { ISessionRepository } from "../domain/ports/ISessionRepository.js";
 import { InvestigationSession } from "../domain/InvestigationSession.js";
 import { SessionStatus } from "../domain/SessionStatus.js";
@@ -34,8 +33,7 @@ export class ProcessAgentResponseUse {
         private readonly spaceMappingRepository: ISpaceMappingRepository,
         private readonly tenantRepository: ITenantRepository,
         private readonly chatRepository: IChatRepository,
-        private readonly harness: IAgentHarness,
-        private readonly investigationEngine?: InvestigationEngine,
+        private readonly orchestrator: IAgentOrchestrator,
         private readonly toolGovernanceService?: ToolGovernanceService,
         private readonly sessionRepository?: ISessionRepository,
         private readonly closureIntentDetector: ClosureIntentDetector = new ClosureIntentDetector()
@@ -46,9 +44,11 @@ export class ProcessAgentResponseUse {
         threadId: string,
         userText: string,
         chatProvider: IChatProvider,
-        expectedWorkspaceId?: string
+        expectedWorkspaceId?: string,
+        correlationId?: string
     ): Promise<void> {
         let mcpClient: IMCPClient | null = null;
+        const effectiveCorrelationId = correlationId ?? crypto.randomUUID();
         try {
             // 0. Descobre a qual Tenant esse espaço de chat pertence
             let workspaceId: string;
@@ -196,10 +196,7 @@ export class ProcessAgentResponseUse {
                 ? LLMFactory.create(tenant.llmConfig, { workspaceId: tenant.workspaceId })
                 : LLMFactory.create(tenant.llmConfig);
 
-            // 4. Avaliação de Playbooks e descoberta contextual de ferramentas
-            const investigationPlan = this.investigationEngine?.evaluate(userText, context);
-
-            // 5. Instanciação e cache do MCPClient (suporte a single server e Multi-MCP Composite)
+            // 4. Instanciação e cache do MCPClient (suporte a single server e Multi-MCP Composite)
             const isMultiMcp = Boolean(tenant.mcpServers && tenant.mcpServers.length > 1);
             const mcpConfigKey = JSON.stringify(tenant.mcpServers && tenant.mcpServers.length > 0 ? tenant.mcpServers : tenant.mcpConfig);
 
@@ -258,25 +255,8 @@ export class ProcessAgentResponseUse {
                 await mcpClient.connect();
             }
 
-            // Buscar as ferramentas dinamicamente do MCP Server com filtro contextual
-            let mcpTools: any[] = [];
-            try {
-                const filterOptions: ToolFilterOptions = {};
-                if (investigationPlan?.domains && investigationPlan.domains.length > 0) {
-                    filterOptions.domains = investigationPlan.domains;
-                }
-                if (investigationPlan?.playbookIds && investigationPlan.playbookIds.length > 0) {
-                    filterOptions.playbookIds = investigationPlan.playbookIds;
-                }
-                const toolsResponse = await mcpClient.listTools(
-                    Object.keys(filterOptions).length > 0 ? filterOptions : undefined
-                );
-                mcpTools = toolsResponse.tools || [];
-            } catch (toolsError) {
-                log.error({ err: toolsError }, 'Erro ao obter ferramentas do MCP.');
-            }
-
-            const harnessResult = await this.harness.run({
+            const orchestrationResult = await this.orchestrator.resolve({
+                correlationId: effectiveCorrelationId,
                 tenantId: tenant.workspaceId,
                 workspaceId,
                 threadId,
@@ -285,60 +265,39 @@ export class ProcessAgentResponseUse {
                 context,
                 llmProvider,
                 mcpClient,
-                tools: mcpTools,
-                systemInstructions: investigationPlan?.systemInstructions,
-                playbookIds: investigationPlan?.playbookIds,
+                evidenceLedger: session?.evidenceLedger,
             });
 
             // Registra os tokens consumidos pelo turno na sessão ativa
-            if (session && harnessResult.tokens) {
+            if (session && orchestrationResult.runResult.tokens) {
                 session.recordTokenUsage({
-                    promptTokens: harnessResult.tokens.inputTokens,
-                    completionTokens: harnessResult.tokens.outputTokens,
-                    totalTokens: harnessResult.tokens.totalTokens,
-                    costUsd: harnessResult.tokens.costUsd,
+                    promptTokens: orchestrationResult.runResult.tokens.inputTokens,
+                    completionTokens: orchestrationResult.runResult.tokens.outputTokens,
+                    totalTokens: orchestrationResult.runResult.tokens.totalTokens,
+                    costUsd: orchestrationResult.runResult.tokens.costUsd,
                 });
             } else if (session) {
                 session.touch();
             }
 
-            let responseText = harnessResult.response;
+            let responseText = orchestrationResult.responseText;
 
             // 5. Avalia emissão de SessionSummary e proposta de encerramento
-            let hadSummary = false;
-            if (this.investigationEngine && responseText) {
-                hadSummary = typeof this.investigationEngine.hasSessionSummary === 'function'
-                    ? this.investigationEngine.hasSessionSummary(responseText)
-                    : false;
-
-                if (this.sessionRepository && session) {
-                    const extractedSummary = typeof this.investigationEngine.extractSessionSummary === 'function'
-                        ? this.investigationEngine.extractSessionSummary(
-                            responseText,
-                            harnessResult.runId,
-                            investigationPlan?.playbookIds
-                        )
-                        : null;
-
-                    if (extractedSummary) {
-                        session.setSessionSummary(extractedSummary);
-                        session.proposeClosure();
-                    }
-
-                    await this.sessionRepository.save(session);
+            if (this.sessionRepository && session) {
+                if (orchestrationResult.extractedSummary) {
+                    session.setSessionSummary(orchestrationResult.extractedSummary);
+                    session.proposeClosure();
                 }
-
-                // Higienização INCONDICIONAL: O resumo executivo NUNCA deve ser emitido no chat durante a investigação ativa
-                if (typeof this.investigationEngine.stripSessionSummary === 'function') {
-                    responseText = this.investigationEngine.stripSessionSummary(responseText);
-                }
-
-                if (hadSummary && session && session.status === SessionStatus.AWAITING_CLOSURE_CONFIRMATION) {
-                    const closurePrompt = '\n\n💡 **Deseja encerrar esta sessão de investigação?** (Responda *"Sim"* para confirmar e gerar o Resumo Executivo, ou continue perguntando para aprofundar a análise)';
-                    responseText = responseText ? `${responseText}${closurePrompt}` : `A análise técnica foi concluída.${closurePrompt}`;
-                }
-            } else if (this.sessionRepository && session) {
                 await this.sessionRepository.save(session);
+            }
+
+            if (
+                orchestrationResult.hadSummary &&
+                session &&
+                session.status === SessionStatus.AWAITING_CLOSURE_CONFIRMATION
+            ) {
+                const closurePrompt = '\n\n💡 **Deseja encerrar esta sessão de investigação?** (Responda *"Sim"* para confirmar e gerar o Resumo Executivo, ou continue perguntando para aprofundar a análise)';
+                responseText = responseText ? `${responseText}${closurePrompt}` : `A análise técnica foi concluída.${closurePrompt}`;
             }
 
             // 6. Persiste o histórico atualizado e envia a resposta ao usuário

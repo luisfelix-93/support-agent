@@ -3,7 +3,7 @@ import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { ChatContext } from '../domain/ChatContext.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { LatencyTracePlaybook } from '../domain/workflows/playbooks/LatencyTracePlaybook.js';
@@ -55,7 +55,7 @@ describe('NonIncidentConversation Test (Zero Regressão)', () => {
             }),
         };
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const result = await harness.run({
             tenantId: 'tenant-test',
             workspaceId: 'ws-test',
@@ -64,12 +64,15 @@ describe('NonIncidentConversation Test (Zero Regressão)', () => {
             context,
             llmProvider,
             mcpClient,
-            systemInstructions: plan?.systemInstructions,
-            playbookIds: plan?.playbookIds,
+            agent: {
+                id: 'support-default',
+                systemInstructions: plan?.systemInstructions,
+                metadata: plan?.playbookIds ? { playbookIds: plan.playbookIds } : undefined,
+            },
         });
 
         expect(result.status).toBe('completed');
-        expect(result.playbookIds).toBeUndefined();
+        expect(result.metadata?.playbookIds).toBeUndefined();
         expect(result.iterations).toBe(0);
         expect(result.response).toBe('Para configurar o Slack, acesse a rota /api/chat-configs informando o botToken e signingSecret.');
         expect(result.response).not.toContain('RESUMO EXECUTIVO DE SESSÃO');

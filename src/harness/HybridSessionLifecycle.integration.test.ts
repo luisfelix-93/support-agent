@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import crypto from 'crypto';
 import { ProcessAgentResponseUse } from '../usecases/ProcessAgentResponseUseCase.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
 import { SessionTimeoutSweeper } from '../services/SessionTimeoutSweeper.js';
 import { SessionTimeoutWorker } from '../infrastructure/queue/SessionTimeoutWorker.js';
 import { SpaceMapping } from '../domain/SpaceMapping.js';
 import { Tenant } from '../domain/Tenant.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { SessionStatus } from '../domain/SessionStatus.js';
-import { InvestigationEngine } from './InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { DatabasePlaybook } from '../domain/workflows/playbooks/DatabasePlaybook.js';
@@ -207,8 +208,7 @@ O pool de conexões do banco de dados esgotou após pico inesperado de chamadas.
             spaceMappingRepo,
             tenantRepo,
             chatRepo,
-            mockHarness as any,
-            investigationEngine,
+            new AgentOrchestrator(mockHarness as any, undefined, investigationEngine),
             undefined,
             sessionRepo
         );
@@ -280,8 +280,7 @@ O pool de conexões do banco de dados esgotou após pico inesperado de chamadas.
             spaceMappingRepo,
             tenantRepo,
             chatRepo,
-            mockHarness as any,
-            investigationEngine,
+            new AgentOrchestrator(mockHarness as any, undefined, investigationEngine),
             undefined,
             sessionRepo
         );
@@ -435,8 +434,7 @@ A API de pagamentos sofreu saturação no gateway.
             spaceMappingRepo,
             tenantRepo,
             chatRepo,
-            mockHarness as any,
-            investigationEngine,
+            new AgentOrchestrator(mockHarness as any, undefined, investigationEngine),
             undefined,
             sessionRepo
         );

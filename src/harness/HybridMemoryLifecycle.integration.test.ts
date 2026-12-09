@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AgentHarness } from './AgentHarness.js';
 import { ContextAssembler } from './ContextAssembler.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
+import { MemoryContextCoordinator } from '../orchestration/MemoryContextCoordinator.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import { MongoMemoryRepository, type MemoryDocument } from '../repositories/MongoMemoryRepository.js';
 import { ContextualMemoryReranker } from '../services/ContextualMemoryReranker.js';
@@ -382,22 +384,22 @@ describe('Hybrid Memory & Lifecycle E2E Integration', () => {
             }),
         };
 
-        const harness = new AgentHarness(
+        const harness = new AgentHarness();
+        const memoryCoordinator = new MemoryContextCoordinator(
             contextAssembler,
             shortTermMemory,
-            undefined,
             memoryRepository,
             undefined,
             embeddingProvider,
-            undefined,
             reranker
         );
+        const orchestrator = new AgentOrchestrator(harness, memoryCoordinator);
 
         const context = new ChatContext('thread-incident-1', WORKSPACE_ID);
         const userPrompt = 'Estamos enfrentando timeout intermitente no CoreDNS no kube-system. Já tivemos isso antes?';
         context.addMessage(new Message('m-1', 'user', userPrompt));
 
-        const result = await harness.run({
+        const orchestrationResult = await orchestrator.resolve({
             tenantId: TENANT_ID,
             workspaceId: WORKSPACE_ID,
             threadId: 'thread-incident-1',
@@ -406,6 +408,7 @@ describe('Hybrid Memory & Lifecycle E2E Integration', () => {
             llmProvider,
             mcpClient,
         });
+        const result = orchestrationResult.runResult;
 
         // 4.1 Validação do fluxo do AgentHarness
         expect(result.status).toBe('completed');

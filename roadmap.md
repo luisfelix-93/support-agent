@@ -61,6 +61,12 @@ O Support Agent já possui uma fundação técnica robusta e validada em produç
                     └─────────┬─────────┘
                               ▼
                     ┌───────────────────┐
+                    │ 6.5. HARNESS      │  ✅ Concluída
+                    │ ARCHITECTURE      │  (Execução vs. Resolução,
+                    │                   │   AgentOrchestration)
+                    └─────────┬─────────┘
+                              ▼
+                    ┌───────────────────┐
                     │ 7. CONTROL PLANE  │  🔄 Próximo Foco
                     │ Dashboard web,    │
                     │ gestão e métricas │
@@ -217,6 +223,27 @@ Transformação da camada MCP de uma conexão ponto-a-ponto isolada em uma plata
   - [x] Integração no `ProcessAgentResponseUseCase` e `container.ts` com cache inteligente por tenant.
   - [x] Injeção de `ToolFilterOptions` (`domains`, `playbookIds`) alimentado pelo `InvestigationEngine`, entregando apenas as ferramentas pertinentes ao domínio investigativo ativo.
   - [x] Teste de integração E2E `MultiMCPInvestigation.integration.test.ts` cobrindo roteamento cross-server (`k8s` + `observability`), isolamento de falhas, bloqueio de comandos destrutivos e síntese no `SessionSummary`.
+
+---
+
+---
+
+## Fase 6.5 — Separação Execução vs. Resolução (`AgentHarness`)
+**Prioridade: 🔴 P1** | **Status: ✅ Concluída**
+
+Refatoração arquitetural incremental (detalhada em [docs/roadmap.md](docs/roadmap.md)) para desacoplar o mecanismo técnico de execução (`AgentHarness`) da estratégia de resolução de domínio (`AgentOrchestration`):
+
+- **Etapa 1 — Limpeza Incremental de Fronteiras**:
+  - [x] Limpar `IAgentHarness` removendo vazamentos de domínio (`EvidenceLedger`, `playbookIds`) e introduzindo `AgentDefinition` explícito + suporte a `AbortSignal` / cancelamento.
+  - [x] Extrair heurísticas de domínio/infra (`getToolTargetKey`) de `AgentHarness` para uma estratégia injetável de deduplicação.
+  - [x] Mover `InvestigationEngine` de `src/harness/` para `src/domain/workflows/` e garantir isolamento por teste arquitetural.
+- **Etapa 2 — Separação Completa em 3 Camadas (`UseCase → AgentOrchestration → AgentHarness`)**:
+  - [x] Extrair a orquestração de Memory 2.0, playbooks, `EvidenceLedger` e pós-processamento (`SessionSummary`, `ClosureIntentDetector`) para a camada `AgentOrchestration`.
+  - [x] Tornar `AgentHarness` um executor puramente técnico (loop LLM ↔ MCP, limites, timeout, cancelamento e telemetria), sem dependências de domínio ou memória.
+  - [x] Manter `ProcessAgentResponseUseCase` enxuto na fronteira de aplicação (tenant, workspace, sessão e `IChatProvider`).
+- **Etapa 3 & 4 — Padronização de Contratos & Evolução das Estratégias**:
+  - [x] Padronizar `AgentMessage`, `ToolDefinition`, `AgentExecutionRequest`, `AgentExecutionResult`, propagação de `correlationId`/`runId`/`callId` e separação de `EvidenceLedger` via `ToolEvidenceExtractor`.
+  - [x] Consolidar `AgentDefinitionRegistry`, `EvidenceSufficiencyEvaluator` e perfis especializados (`incident-triage`, `session-summarizer`) sem alterar `AgentHarness.ts`.
 
 ---
 

@@ -9,6 +9,7 @@ import { Tenant } from '../domain/Tenant.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { WebChatAdapter } from '../infrastructure/chat/WebChatAdapter.js';
 import { AgentHarness } from '../harness/AgentHarness.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
 import { ContextAssembler } from '../harness/ContextAssembler.js';
 import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
 import {
@@ -95,11 +96,9 @@ describe('ProcessAgentResponseUseCase', () => {
         chatRepo = makeChatRepo();
         chatProvider = makeChatProvider();
         
-        const tokenCounter = new TiktokenAdapter();
-        const contextAssembler = new ContextAssembler(tokenCounter);
-        harness = new AgentHarness(contextAssembler);
+        harness = new AgentHarness();
 
-        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
     });
 
     it('deve processar fluxo de texto (sem tool call) e enviar resposta', async () => {
@@ -123,7 +122,7 @@ describe('ProcessAgentResponseUseCase', () => {
             true
         );
         tenantRepo = makeTenantRepo({ findByWorkspaceId: vi.fn().mockResolvedValue(copilotTenant) });
-        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
 
         const mockLlmProvider = {
             generateResponse: vi.fn().mockResolvedValue({ type: 'text', content: 'Resposta Copilot' }),
@@ -178,7 +177,7 @@ describe('ProcessAgentResponseUseCase', () => {
 
     it('deve enviar mensagem de espaço não configurado se o space mapping não existir', async () => {
         spaceMappingRepo = makeSpaceMappingRepo({ findBySpaceId: vi.fn().mockResolvedValue(null) });
-        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
 
         await useCase.execute('spaces/DESCONHECIDO', 'thread-1', 'Olá!', chatProvider);
 
@@ -194,7 +193,7 @@ describe('ProcessAgentResponseUseCase', () => {
             false
         );
         tenantRepo = makeTenantRepo({ findByWorkspaceId: vi.fn().mockResolvedValue(inactiveTenant) });
-        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
 
         await useCase.execute('spaces/AAAA1111', 'thread-1', 'Olá!', chatProvider);
 
@@ -242,7 +241,7 @@ describe('ProcessAgentResponseUseCase', () => {
                 true
             );
             tenantRepo = makeTenantRepo({ findByWorkspaceId: vi.fn().mockResolvedValue(mismatchedTenant) });
-            useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+            useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
 
             await useCase.execute('spaces/AAAA1111', 'thread-1', 'Olá!', chatProvider);
 
@@ -281,8 +280,7 @@ describe('ProcessAgentResponseUseCase', () => {
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockEngine
+                new AgentOrchestrator(customHarness as any, undefined, mockEngine)
             );
 
             await useCaseWithEngine.execute('spaces/AAAA1111', 'thread-1', 'Erro 500 na API', chatProvider);
@@ -291,7 +289,11 @@ describe('ProcessAgentResponseUseCase', () => {
             expect(customHarness.run).toHaveBeenCalledWith(
                 expect.objectContaining({
                     systemInstructions: 'DIRETRIZ DE ERRO 500',
-                    playbookIds: ['api-error'],
+                    agent: expect.objectContaining({
+                        id: 'sre-investigation',
+                        systemInstructions: 'DIRETRIZ DE ERRO 500',
+                        metadata: expect.objectContaining({ playbookIds: ['api-error'] }),
+                    }),
                 })
             );
             expect(chatProvider.sendMessage).toHaveBeenCalledWith('thread-1', 'Diagnóstico concluído.');
@@ -340,8 +342,7 @@ describe('ProcessAgentResponseUseCase', () => {
                 customSpaceRepo,
                 customTenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockEngine
+                new AgentOrchestrator(customHarness as any, undefined, mockEngine)
             );
 
             await multiUseCase.execute('spaces/MULTI123', 'thread-1', 'Pod reiniciando no cluster', chatProvider);
@@ -351,7 +352,11 @@ describe('ProcessAgentResponseUseCase', () => {
                 expect.objectContaining({
                     tenantId: 'workspace-multi',
                     systemInstructions: 'DIRETRIZ K8S',
-                    playbookIds: ['kubernetes'],
+                    agent: expect.objectContaining({
+                        id: 'sre-investigation',
+                        systemInstructions: 'DIRETRIZ K8S',
+                        metadata: expect.objectContaining({ playbookIds: ['kubernetes'] }),
+                    }),
                     mcpClient: expect.any(Object),
                 })
             );
@@ -411,8 +416,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -453,8 +457,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -495,8 +498,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -535,8 +537,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -578,8 +579,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -612,8 +612,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -647,8 +646,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -684,8 +682,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -710,8 +707,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -752,8 +748,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -798,8 +793,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                customHarness as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator(customHarness as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -853,8 +847,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                { run: vi.fn() } as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator({ run: vi.fn() } as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -887,8 +880,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                { run: vi.fn() } as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator({ run: vi.fn() } as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -934,8 +926,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                { run: vi.fn() } as any,
-                mockInvestigationEngine,
+                new AgentOrchestrator({ run: vi.fn() } as any, undefined, mockInvestigationEngine),
                 undefined,
                 mockSessionRepo
             );
@@ -973,8 +964,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 chatRepo,
-                harness,
-                undefined,
+                new AgentOrchestrator(harness),
                 undefined,
                 mockSessionRepo as any
             );
@@ -1031,7 +1021,7 @@ Timeout no gateway de pagamentos externo.
                 spaceMappingRepo,
                 tenantRepo,
                 webChatRepo,
-                failingHarness as any
+                new AgentOrchestrator(failingHarness as any)
             );
             const webAdapter = new WebChatAdapter('workspace-abc', webChatRepo);
 

@@ -1,22 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import { AgentHarness, getToolCallSignature, getToolTargetKey } from './AgentHarness.js';
-import { ContextAssembler } from './ContextAssembler.js';
-import { TiktokenAdapter } from '../infrastructure/tokenizer/TiktokenAdapter.js';
+import { AgentHarness, getToolCallSignature } from './AgentHarness.js';
+import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { Message } from '../domain/Message.js';
 import type { ILLMProvider } from '../domain/ports/ILLMProvider.js';
 import type { IMCPClient } from '../domain/ports/IMCPClient.js';
-import type { IShortTermMemory } from '../domain/ports/IShortTermMemory.js';
-import type { IMemoryRepository } from '../domain/ports/IMemoryRepository.js';
 import type { IQueueService } from '../domain/ports/IQueueService.js';
-import type { IEmbeddingProvider } from '../domain/ports/IEmbeddingProvider.js';
 import type { IAgentRunRepository } from '../domain/ports/IAgentRunRepository.js';
-import type { Memory } from '../domain/Memory.js';
 
 describe('AgentHarness', () => {
-    const tokenCounter = new TiktokenAdapter();
-    const contextAssembler = new ContextAssembler(tokenCounter);
-
     const makeMocks = () => {
         const llmProvider: ILLMProvider = {
             generateResponse: vi.fn()
@@ -30,38 +22,10 @@ describe('AgentHarness', () => {
             close: vi.fn()
         };
 
-        const shortTermMemory: IShortTermMemory = {
-            get: vi.fn().mockResolvedValue(null),
-            set: vi.fn().mockResolvedValue(undefined),
-            clear: vi.fn().mockResolvedValue(undefined)
-        };
-
-        const memoryRepository: IMemoryRepository = {
-            save: vi.fn().mockResolvedValue(undefined),
-            saveBatch: vi.fn().mockResolvedValue(undefined),
-            searchRelevant: vi.fn().mockResolvedValue([]),
-            searchHybrid: vi.fn().mockResolvedValue([]),
-            findByTenantId: vi.fn().mockResolvedValue([]),
-            findByWorkspaceId: vi.fn().mockResolvedValue([]),
-            findById: vi.fn().mockResolvedValue(null),
-            delete: vi.fn().mockResolvedValue(true),
-            find: vi.fn().mockResolvedValue({ total: 0, memories: [] }),
-            update: vi.fn().mockResolvedValue(null),
-            updateStatus: vi.fn().mockResolvedValue(true),
-            findCandidates: vi.fn().mockResolvedValue([]),
-            findExpired: vi.fn().mockResolvedValue([]),
-            purgeExpired: vi.fn().mockResolvedValue(0),
-        };
-
         const queueService: IQueueService = {
             dispatchMessageProcessing: vi.fn().mockResolvedValue(undefined),
             dispatchMemoryPromotion: vi.fn().mockResolvedValue(undefined),
             dispatchEvaluation: vi.fn().mockResolvedValue(undefined),
-        };
-
-        const embeddingProvider: IEmbeddingProvider = {
-            generateEmbedding: vi.fn().mockResolvedValue([0.1, 0.2, 0.3]),
-            generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
         };
 
         const agentRunRepository: IAgentRunRepository = {
@@ -74,7 +38,7 @@ describe('AgentHarness', () => {
             aggregateLLMAnalytics: vi.fn().mockResolvedValue([]),
         };
 
-        return { llmProvider, mcpClient, shortTermMemory, memoryRepository, queueService, embeddingProvider, agentRunRepository };
+        return { llmProvider, mcpClient, queueService, agentRunRepository };
     };
 
     it('deve executar o fluxo de texto e retornar resultado completed', async () => {
@@ -84,7 +48,7 @@ describe('AgentHarness', () => {
             content: 'Olá! Sou seu agente de suporte.'
         });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -105,142 +69,6 @@ describe('AgentHarness', () => {
         expect(result.tokens?.totalTokens).toBeGreaterThanOrEqual(0);
     });
 
-    it('deve salvar resposta no shortTermMemory se fornecido', async () => {
-        const { llmProvider, mcpClient, shortTermMemory } = makeMocks();
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Mensagem salva.'
-        });
-
-        const harness = new AgentHarness(contextAssembler, shortTermMemory);
-        const context = new ChatContext('thread-1', 'ws-1');
-
-        await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Oi',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(shortTermMemory.set).toHaveBeenCalledTimes(1);
-        expect(shortTermMemory.set).toHaveBeenCalledWith(
-            'ws-1',
-            'thread-1',
-            expect.arrayContaining([
-                expect.objectContaining({ content: 'Mensagem salva.' })
-            ])
-        );
-    });
-
-    it('deve buscar e injetar memórias relevantes de longo prazo', async () => {
-        const { llmProvider, mcpClient, memoryRepository, embeddingProvider } = makeMocks();
-        const fakeMemory: Memory = {
-            id: 'mem-1',
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            type: 'fact',
-            status: 'active',
-            content: 'Cliente possui plano Enterprise.',
-            importance: 0.9,
-            createdAt: new Date(),
-            updatedAt: new Date()
-        };
-
-        vi.mocked(memoryRepository.searchHybrid).mockResolvedValueOnce([{
-            memory: fakeMemory,
-            score: 0.9,
-            vectorRank: 1,
-            textRank: 1,
-        }]);
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Identifiquei que você possui plano Enterprise!'
-        });
-
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            memoryRepository,
-            undefined,
-            embeddingProvider
-        );
-
-        const context = new ChatContext('thread-1', 'ws-1');
-        const result = await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Qual é o meu plano?',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(memoryRepository.searchHybrid).toHaveBeenCalledWith(
-            expect.objectContaining({
-                tenantId: 'tenant-1',
-                workspaceId: 'ws-1',
-                query: 'Qual é o meu plano?'
-            })
-        );
-        expect(result.status).toBe('completed');
-    });
-
-    it('deve usar searchRelevant como fallback caso searchHybrid não esteja definido', async () => {
-        const { llmProvider, mcpClient, memoryRepository, embeddingProvider } = makeMocks();
-        const fakeMemory: Memory = {
-            id: 'mem-fallback',
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            type: 'fact',
-            status: 'active',
-            content: 'Cliente possui plano Enterprise.',
-            importance: 0.9,
-            createdAt: new Date(),
-            updatedAt: new Date()
-        };
-
-        // Remove searchHybrid para simular repositório legado
-        (memoryRepository as any).searchHybrid = undefined;
-        vi.mocked(memoryRepository.searchRelevant).mockResolvedValueOnce([fakeMemory]);
-        vi.mocked(llmProvider.generateResponse).mockResolvedValueOnce({
-            type: 'text',
-            content: 'Identifiquei que você possui plano Enterprise!'
-        });
-
-        const harness = new AgentHarness(
-            contextAssembler,
-            undefined,
-            undefined,
-            memoryRepository,
-            undefined,
-            embeddingProvider
-        );
-
-        const context = new ChatContext('thread-1', 'ws-1');
-        await harness.run({
-            tenantId: 'tenant-1',
-            workspaceId: 'ws-1',
-            threadId: 'thread-1',
-            userMessage: 'Qual é o meu plano?',
-            context,
-            llmProvider,
-            mcpClient
-        });
-
-        expect(memoryRepository.searchRelevant).toHaveBeenCalledWith(
-            expect.objectContaining({
-                tenantId: 'tenant-1',
-                workspaceId: 'ws-1',
-                query: 'Qual é o meu plano?'
-            })
-        );
-    });
-
     it('deve executar o fluxo de ferramenta (tool_call) e resolver texto final', async () => {
         const { llmProvider, mcpClient } = makeMocks();
         vi.mocked(llmProvider.generateResponse)
@@ -255,7 +83,7 @@ describe('AgentHarness', () => {
 
         vi.mocked(mcpClient.executeTool).mockResolvedValueOnce({ status: 'enviado' });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -295,7 +123,7 @@ describe('AgentHarness', () => {
                 content: 'Resumo das informações.'
             });
 
-        const harness = new AgentHarness(contextAssembler, undefined, policy);
+        const harness = new AgentHarness(policy);
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -323,7 +151,7 @@ describe('AgentHarness', () => {
             content: 'Serviço temporariamente indisponível.'
         });
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -360,7 +188,7 @@ describe('AgentHarness', () => {
             new CircuitBreakerOpenError('mcp-circuit', 5000)
         );
 
-        const harness = new AgentHarness(contextAssembler);
+        const harness = new AgentHarness();
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -391,7 +219,7 @@ describe('AgentHarness', () => {
             return { type: 'text', content: 'Demorou demais' };
         });
 
-        const harness = new AgentHarness(contextAssembler, undefined, policy);
+        const harness = new AgentHarness(policy);
         const context = new ChatContext('thread-1', 'ws-1');
 
         const result = await harness.run({
@@ -404,20 +232,79 @@ describe('AgentHarness', () => {
             mcpClient
         });
 
-        expect(result.status).toBe('failed');
+        expect(result.status).toBe('timeout');
         expect(result.response).toContain('Tempo limite');
+    });
+
+    it('deve cancelar a execução imediatamente quando AbortSignal já estiver abortado', async () => {
+        const mocks = makeMocks();
+        const abortController = new AbortController();
+        abortController.abort();
+
+        const harness = new AgentHarness(
+            undefined,
+            mocks.agentRunRepository,
+            mocks.queueService
+        );
+        const context = new ChatContext('thread-cancel-pre', 'ws-cancel');
+
+        const result = await harness.run({
+            tenantId: 'tenant-cancel',
+            workspaceId: 'ws-cancel',
+            threadId: 'thread-cancel-pre',
+            userMessage: 'Cancelar antes de iniciar',
+            context,
+            llmProvider: mocks.llmProvider,
+            mcpClient: mocks.mcpClient,
+            signal: abortController.signal,
+        });
+
+        expect(result.status).toBe('cancelled');
+        expect(mocks.llmProvider.generateResponse).not.toHaveBeenCalled();
+        expect(mocks.agentRunRepository.save).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(mocks.agentRunRepository.save).mock.calls[0][0].status).toBe('cancelled');
+    });
+
+    it('deve cancelar a execução em andamento quando AbortSignal for acionado', async () => {
+        const mocks = makeMocks();
+        const abortController = new AbortController();
+
+        vi.mocked(mocks.llmProvider.generateResponse).mockImplementation(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return { type: 'text', content: 'Resposta tardia' };
+        });
+
+        setTimeout(() => abortController.abort(), 10);
+
+        const harness = new AgentHarness(
+            undefined,
+            mocks.agentRunRepository,
+            mocks.queueService
+        );
+        const context = new ChatContext('thread-cancel-mid', 'ws-cancel');
+
+        const result = await harness.run({
+            tenantId: 'tenant-cancel',
+            workspaceId: 'ws-cancel',
+            threadId: 'thread-cancel-mid',
+            userMessage: 'Cancelar durante execução',
+            context,
+            llmProvider: mocks.llmProvider,
+            mcpClient: mocks.mcpClient,
+            signal: abortController.signal,
+        });
+
+        expect(result.status).toBe('cancelled');
+        expect(mocks.agentRunRepository.save).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(mocks.agentRunRepository.save).mock.calls[0][0].status).toBe('cancelled');
     });
 
     it('deve acumular LLMCallRecord, persistir AgentRun e despachar auto-avaliação', async () => {
         const mocks = makeMocks();
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
 
         vi.mocked(mocks.llmProvider.generateResponse).mockResolvedValueOnce({
@@ -470,9 +357,8 @@ describe('AgentHarness', () => {
         );
     });
 
-    it('deve repassar systemInstructions ao ContextAssembler e salvar playbookIds no AgentRun', async () => {
+    it('deve injetar systemInstructions no contexto quando preAssembledContext for falso e salvar playbookIds no AgentRun', async () => {
         const mocks = makeMocks();
-        const spyAssemble = vi.spyOn(contextAssembler, 'assemble');
 
         vi.mocked(mocks.llmProvider.generateResponse).mockResolvedValueOnce({
             type: 'text',
@@ -480,13 +366,9 @@ describe('AgentHarness', () => {
         });
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
 
         const context = new ChatContext('thread-pb', 'ws-pb');
@@ -498,16 +380,20 @@ describe('AgentHarness', () => {
             context,
             llmProvider: mocks.llmProvider,
             mcpClient: mocks.mcpClient,
-            systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
-            playbookIds: ['api-error', 'latency'],
+            agent: {
+                id: 'sre-investigation',
+                systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
+                metadata: { playbookIds: ['api-error', 'latency'] },
+            },
         });
 
         expect(result.status).toBe('completed');
-        expect(result.playbookIds).toEqual(['api-error', 'latency']);
-        expect(spyAssemble).toHaveBeenCalledWith(
-            expect.anything(),
+        expect(result.metadata?.playbookIds).toEqual(['api-error', 'latency']);
+        const llmContext = vi.mocked(mocks.llmProvider.generateResponse).mock.calls[0][0] as ChatContext;
+        expect(llmContext.messages[0]).toEqual(
             expect.objectContaining({
-                systemInstructions: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
+                role: 'system',
+                content: 'DIRETRIZ DE INVESTIGAÇÃO DE ERRO 500',
             })
         );
 
@@ -529,13 +415,9 @@ describe('AgentHarness', () => {
         });
 
         const harness = new AgentHarness(
-            contextAssembler,
-            mocks.shortTermMemory,
             undefined,
-            mocks.memoryRepository,
-            mocks.queueService,
-            mocks.embeddingProvider,
-            mocks.agentRunRepository
+            mocks.agentRunRepository,
+            mocks.queueService
         );
         const context = new ChatContext('thread-sess-1', 'ws-1');
 
@@ -596,7 +478,7 @@ describe('AgentHarness', () => {
                 content: 'Investigação aprofundada de 12 passos concluída.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-deep-1', 'ws-1');
 
             const result = await harness.run({
@@ -640,7 +522,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências obtidas antes da interrupção do loop.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-loop-1', 'ws-1');
 
             const result = await harness.run({
@@ -689,7 +571,7 @@ describe('AgentHarness', () => {
                 content: 'Finalizado sem disparar loop.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-alternate-1', 'ws-1');
 
             const result = await harness.run({
@@ -710,55 +592,7 @@ describe('AgentHarness', () => {
         });
     });
 
-    describe('Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo', () => {
-        it('getToolTargetKey deve extrair identificador canônico de recurso e ignorar parâmetros cosméticos', () => {
-            const key1 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'attendances', output_format: 'json' }
-            });
-            const key2 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'attendances', schema_name: 'public', output_format: 'markdown' }
-            });
-            const key3 = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: '  ATTENDANCES  ' }
-            });
-
-            expect(key1).toBe('discover_postgres_schema:table_name=attendances');
-            expect(key2).toBe('discover_postgres_schema:table_name=attendances');
-            expect(key3).toBe('discover_postgres_schema:table_name=attendances');
-
-            // Recurso diferente gera chave diferente
-            const keyOther = getToolTargetKey({
-                name: 'discover_postgres_schema',
-                parameters: { table_name: 'users' }
-            });
-            expect(keyOther).toBe('discover_postgres_schema:table_name=users');
-        });
-
-        it('getToolTargetKey deve reconhecer alvos em queries e ferramentas sem parâmetros', () => {
-            const qKey1 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT count(*) FROM attendances', output_format: 'json' }
-            });
-            const qKey2 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT count(*) FROM attendances', output_format: 'markdown' }
-            });
-            const qKey3 = getToolTargetKey({
-                name: 'query_postgres',
-                parameters: { query: 'SELECT\n  count(*)\n  FROM   attendances  ', output_format: 'json' }
-            });
-            expect(qKey1).toBe(qKey2);
-            expect(qKey3).toBe(qKey1);
-
-            const emptyKey1 = getToolTargetKey({ name: 'list_my_integrations', parameters: {} });
-            const emptyKey2 = getToolTargetKey({ name: 'list_my_integrations' });
-            expect(emptyKey1).toBe('list_my_integrations');
-            expect(emptyKey2).toBe('list_my_integrations');
-        });
-
+    describe('Fase 11A: Detector de Repetição Semântica & Anti-Loop por Alvo (com estratégia injetada)', () => {
         it('deve abortar precocemente ao detectar chamadas da mesma ferramenta sobre o mesmo alvo variando apenas parâmetros cosméticos', async () => {
             const { ExecutionPolicy } = await import('./ExecutionPolicy.js');
             const { llmProvider, mcpClient } = makeMocks();
@@ -788,7 +622,13 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências após interrupção de repetição semântica.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(
+                policy,
+                undefined,
+                undefined,
+                undefined,
+                new InfrastructureToolDeduplicationStrategy()
+            );
             const context = new ChatContext('thread-sem-loop-1', 'ws-1');
 
             const result = await harness.run({
@@ -838,7 +678,7 @@ describe('AgentHarness', () => {
                 content: 'Esquemas de attendances e users obtidos com sucesso.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-sem-ok-1', 'ws-1');
 
             const result = await harness.run({
@@ -889,7 +729,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese de emergência: tempo limite próximo do fim.',
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-1', 'ws-1');
 
             const result = await harness.run({
@@ -948,7 +788,7 @@ describe('AgentHarness', () => {
                 content: 'Síntese das evidências após execução da primeira query.',
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-2', 'ws-1');
 
             const result = await harness.run({
@@ -994,7 +834,7 @@ describe('AgentHarness', () => {
                 })
                 .mockRejectedValueOnce(new Error('LLM indisponível no drain'));
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-drain-3', 'ws-1');
 
             const result = await harness.run({
@@ -1048,7 +888,7 @@ describe('AgentHarness', () => {
                 content: 'Pod auth-pod está em estado Running.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy, undefined, undefined, undefined, agentRunRepository);
+            const harness = new AgentHarness(policy, agentRunRepository);
             const context = new ChatContext('thread-sanitized-1', 'ws-1');
 
             const result = await harness.run({
@@ -1100,7 +940,7 @@ describe('AgentHarness', () => {
                 content: 'Logs analisados.'
             });
 
-            const harness = new AgentHarness(contextAssembler, undefined, policy);
+            const harness = new AgentHarness(policy);
             const context = new ChatContext('thread-log-trunc-1', 'ws-1');
 
             const result = await harness.run({
@@ -1120,6 +960,108 @@ describe('AgentHarness', () => {
             const logSystemMsg = secondCallContext.messages.find(m => m.role === 'system' && m.content.includes('log line'));
             expect(logSystemMsg).toBeDefined();
             expect(logSystemMsg?.content).toContain('linhas intermediárias suprimidas para economia de contexto');
+        });
+    });
+
+    describe('Fase 3B: Contratos padronizados, correlação e associação de tool calls', () => {
+        it('deve propagar runId e correlationId, associar callId/iteration nas tool calls e preservar ordem das mensagens', async () => {
+            const { llmProvider, mcpClient, agentRunRepository } = makeMocks();
+            vi.mocked(llmProvider.generateResponse)
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'query_logs', parameters: { service: 'checkout' } } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'text',
+                    content: 'Logs verificados.',
+                });
+
+            vi.mocked(mcpClient.executeTool).mockResolvedValueOnce({ lines: ['ok'] });
+
+            const harness = new AgentHarness(undefined, agentRunRepository);
+            const context = new ChatContext('thread-corr', 'ws-1');
+            context.addMessage(new Message('u-1', 'user', 'Verificar logs'));
+
+            const result = await harness.run({
+                runId: 'run-fixed-1',
+                correlationId: 'corr-fixed-1',
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-corr',
+                userMessage: 'Verificar logs',
+                context,
+                llmProvider,
+                mcpClient,
+                agent: {
+                    id: 'sre-investigation',
+                    systemInstructions: 'DIRETRIZ',
+                    tools: [{ name: 'query_logs' }],
+                },
+            });
+
+            expect(result.runId).toBe('run-fixed-1');
+            expect(result.correlationId).toBe('corr-fixed-1');
+            expect(result.partial).toBe(false);
+            expect(result.toolCalls).toHaveLength(1);
+            expect(result.toolCalls[0].callId).toBeTruthy();
+            expect(result.toolCalls[0].iteration).toBe(1);
+            expect(result.messages).toBeDefined();
+            expect(result.messages![0].role).toBe('system');
+            expect(result.messages![0].content).toBe('DIRETRIZ');
+            expect(result.messages![1].id).toBe('u-1');
+            expect(result.messages!.length).toBeGreaterThanOrEqual(3);
+        });
+
+        it('deve sinalizar partial=true quando execução encerrar por max_iterations ou cancelled', async () => {
+            const { ExecutionPolicy } = await import('./ExecutionPolicy.js');
+            const { llmProvider, mcpClient } = makeMocks();
+            const policy = new ExecutionPolicy({ maxIterations: 1 });
+
+            vi.mocked(llmProvider.generateResponse)
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'tool_1', parameters: {} } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'tool_call',
+                    tool: { name: 'tool_2', parameters: {} } as any,
+                })
+                .mockResolvedValueOnce({
+                    type: 'text',
+                    content: 'Parcial.',
+                });
+
+            const harness = new AgentHarness(policy);
+            const maxIterResult = await harness.run({
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-partial-1',
+                userMessage: 'Loop parcial',
+                context: new ChatContext('thread-partial-1', 'ws-1'),
+                llmProvider,
+                mcpClient,
+            });
+
+            expect(maxIterResult.status).toBe('max_iterations');
+            expect(maxIterResult.partial).toBe(true);
+
+            const abortController = new AbortController();
+            abortController.abort();
+            const cancelledResult = await harness.run({
+                correlationId: 'corr-cancel',
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-partial-2',
+                userMessage: 'Cancelado',
+                context: new ChatContext('thread-partial-2', 'ws-1'),
+                llmProvider,
+                mcpClient,
+                signal: abortController.signal,
+            });
+
+            expect(cancelledResult.status).toBe('cancelled');
+            expect(cancelledResult.partial).toBe(true);
+            expect(cancelledResult.correlationId).toBe('corr-cancel');
         });
     });
 });

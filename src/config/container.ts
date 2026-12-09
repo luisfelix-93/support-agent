@@ -51,9 +51,12 @@ import { LLMMemoryExtractor } from '../infrastructure/memory/LLMMemoryExtractor.
 import { OpenAIEmbeddingProvider } from '../infrastructure/llm/OpenAIEmbeddingProvider.js';
 import { ContextAssembler } from '../harness/ContextAssembler.js';
 import { AgentHarness } from '../harness/AgentHarness.js';
+import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
+import { MemoryContextCoordinator } from '../orchestration/MemoryContextCoordinator.js';
+import { AgentOrchestrator } from '../orchestration/AgentOrchestrator.js';
 import { ContextualMemoryReranker } from '../services/ContextualMemoryReranker.js';
 import { PlaybookRegistry } from '../domain/workflows/PlaybookRegistry.js';
-import { InvestigationEngine } from '../harness/InvestigationEngine.js';
+import { InvestigationEngine } from '../domain/workflows/InvestigationEngine.js';
 import { ApiErrorPlaybook } from '../domain/workflows/playbooks/ApiErrorPlaybook.js';
 import { LatencyTracePlaybook } from '../domain/workflows/playbooks/LatencyTracePlaybook.js';
 import { KubernetesPlaybook } from '../domain/workflows/playbooks/KubernetesPlaybook.js';
@@ -149,15 +152,14 @@ if (isLongTermMemoryEnabled) {
     });
 }
 
+const toolDeduplicationStrategy = new InfrastructureToolDeduplicationStrategy();
+
 const agentHarness = new AgentHarness(
-    contextAssembler,
-    shortTermMemory,
     undefined,
-    activeMemoryRepository,
-    queueAdapter,
-    embeddingProvider,
     agentRunRepository,
-    memoryReranker
+    queueAdapter,
+    undefined,
+    toolDeduplicationStrategy
 );
 
 // ─── Playbooks & Investigation Engine ───────────────
@@ -170,6 +172,20 @@ export const investigationEngine = new InvestigationEngine(playbookRegistry);
 
 export const toolGovernanceService = new ToolGovernanceService();
 
+const memoryContextCoordinator = new MemoryContextCoordinator(
+    contextAssembler,
+    shortTermMemory,
+    activeMemoryRepository,
+    queueAdapter,
+    embeddingProvider,
+    memoryReranker
+);
+export const agentOrchestrator = new AgentOrchestrator(
+    agentHarness,
+    memoryContextCoordinator,
+    investigationEngine
+);
+
 export const sessionRepository = new MongoSessionRepository();
 await sessionRepository.createIndexes().catch((err) => {
     logger.warn({ err }, 'Erro ao criar índices para investigation_sessions.');
@@ -180,8 +196,7 @@ const processAgentUseCase = new ProcessAgentResponseUse(
     spaceMappingRepository,
     tenantRepository,
     chatRepository,
-    agentHarness,
-    investigationEngine,
+    agentOrchestrator,
     toolGovernanceService,
     sessionRepository
 );

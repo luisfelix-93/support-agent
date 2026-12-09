@@ -6,26 +6,29 @@ O **Support Agent** adota os princípios de **Clean Architecture** e **Arquitetu
 
 ## 1. Visão Geral e Diagrama do Sistema
 
-O sistema é centrado no domínio e orquestrado pela **Camada Agent Harness**, com comunicação estrita através de contratos de interface (*Ports*) implementados por adaptadores (*Adapters*).
+O sistema é centrado no domínio e estruturado em **3 camadas desacopladas** (`Use Case` ➔ `AgentOrchestration` ➔ `AgentHarness` puro), com comunicação estrita através de contratos de interface (*Ports*) e contratos canônicos (`AgentContracts`) implementados por adaptadores (*Adapters*).
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                             Use Cases                                       │
 │                     ProcessAgentResponseUseCase                             │
 └──────────────────────────────────┬──────────────────────────────────────────┘
-                                   │ (Delega execução ao Runtime Harness)
+                                   │ (Propaga correlationId / delega resolução)
                                    ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                           Agent Harness Layer                               │
-│     InvestigationEngine ──► PlaybookRegistry (Pluggable Playbooks)          │
-│                 │                                                           │
-│                 ▼                                                           │
-│           AgentHarness  ──► ContextAssembler ──► ExecutionPolicy            │
-│                 │                │                                          │
-│                 │                ▼                                          │
-│                 │        TiktokenAdapter (BPE)                              │
-└─────────┬───────┴──────────────┬──────────────────┬─────────────────┬───────┘
-          │                      │                  │                 │
+│                     Agent Orchestration Layer (src/orchestration)           │
+│  AgentOrchestrator ──► AgentDefinitionRegistry (support-default, triage...) │
+│        ├──► InvestigationEngine + PlaybookRegistry (Playbooks de Domínio)   │
+│        ├──► MemoryContextCoordinator (STM + LTM + ContextAssembler/Tiktoken)│
+│        └──► ToolEvidenceExtractor ──► EvidenceLedger & SufficiencyEvaluator │
+└─────────┬────────────────────────┬───────────────────────┬──────────┬───────┘
+          │ (AgentExecutionReq.)   │                       │          │
+          ▼                        │                       │          │
+┌──────────────────────────────────┴─────────┐             │          │
+│     Agent Harness Layer — Runtime Puro     │             │          │
+│ AgentHarness ─► ExecutionPolicy / Sanitizer│             │          │
+└─────────┬────────────────────────┬─────────┘             │          │
+          │                        │                       │          │
     ┌─────▼───────┐        ┌─────────▼─────────┐     ┌─────▼─────────┐ ┌─────▼─────────┐
     │ ILLMProvider│        │    IMCPClient     │     │IShortTermMem. │ │IMemoryRepos.  │
     └─────┬───────┘        └─────────┬─────────┘     └─────┬─────────┘ └─────┬─────────┘
@@ -99,11 +102,16 @@ O coração do software. Não possui dependências externas ou de frameworks.
   - `ChatConfig`: Credenciais de provedores de chat (Slack e Google Chat) com segredos criptografados.
   - `User` & `Password`: Gestão de usuários com hashing forte (Argon2id/bcrypt) e associação multi-tenant.
   - `ToolCall` & `Message`: Estruturas puras de conversação e requisições de ferramentas.
+- **Contratos Canônicos (`src/domain/contracts`)**:
+  - `AgentContracts.ts`: Define os tipos canônicos independentes de protocolo LLM (`AgentMessage`, `ToolDefinition`, `AgentExecutionContext`) e adaptadores de fronteira (`toAgentMessage`, `fromAgentMessage`, `normalizeToolDefinition`), mantendo `correlationId`, `runId` e compatibilidade tipada entre Orquestração e Runtime.
 - **Módulo de Workflows & Playbooks (`src/domain/workflows`)**:
+  - `InvestigationEngine`: Engine de resolução SRE que avalia o contexto do usuário, seleciona playbooks aplicáveis no `PlaybookRegistry`, injeta o protocolo universal SRE e o Protocolo de Incerteza Calibrada (anti-alucinação), além de extrair e validar o `SessionSummary`.
   - `IInvestigationPlaybook`: Contrato base de um playbook de investigação (identificador, domínio, heurísticas `matches`, prompt especializado e ferramentas recomendadas).
   - `EvidenceLedger`: Agregação estruturada de evidências técnicas coletadas (logs, métricas, traces, eventos de pod e conexões de banco).
+  - `EvidenceSufficiencyEvaluator`: Avalia a completude das evidências coletadas após a execução e classifica a suficiência diagnóstica (`high`, `medium`, `low`, `insufficient`) para orientar confiança e continuidade.
+  - `InfrastructureToolDeduplicationStrategy`: Estratégia plugável de deduplicação semântica por recurso/alvo (`table_name`, `query`, `pod_name`, `service_name`, `endpoint`, etc.) injetada no runtime sem acoplar regras de infraestrutura ao `AgentHarness`.
   - `SessionSummary`: Value object / entidade que encapsula o Resumo Executivo da investigação, formatando o diagnóstico em Markdown corporativo para canais de chat.
-  - `PlaybookRegistry`: Catálogo extensível com busca e seleção de múltiplos playbooks aplicáveis ao contexto.
+  - `PlaybookRegistry`: Catálogo extensível com busca e seleção de múltiplos playbooks aplicáveis ao contexto, expondo `listIds()` e `getByDomain(domain)` para resolução orientada a estratégias.
   - **Playbooks de Domínio (`src/domain/workflows/playbooks/`)**:
     - `ApiErrorPlaybook`: Especialista em erros HTTP 5xx e falhas em APIs (Loki + Prometheus).
     - `LatencyTracePlaybook`: Especialista em tempo de resposta e degradação de performance (Tempo + p95/p99).
@@ -112,21 +120,32 @@ O coração do software. Não possui dependências externas ou de frameworks.
 
 ### 2.2. Ports (`src/domain/ports`)
 Contratos de interface que definem tudo o que o domínio necessita do mundo exterior:
-- **Execução Agentic**: `IAgentHarness`, `IContextAssembler`, `ITokenCounter`.
+- **Orquestração & Execução Agentic**: `IAgentOrchestrator`, `IAgentHarness` (com `AgentDefinition`, `AgentExecutionRequest`, `AgentExecutionResult`, `AbortSignal`), `IToolDeduplicationStrategy`, `IContextAssembler`, `ITokenCounter`.
 - **Inteligência e Ferramentas**: `ILLMProvider`, `IMCPClient`, `IEmbeddingProvider`, `IMemoryExtractor`.
 - **Persistência e Filas**: `IMemoryRepository`, `IShortTermMemory`, `IAgentRunRepository`, `IEvaluationRepository`, `IQueueService`.
 - **Canais e Segurança**: `IChatProvider`, `IChatConfigRepository`, `IEncryptionService`.
 
-### 2.3. Agent Harness Layer (`src/harness`)
-Runtime desacoplado encarregado de executar o ciclo de vida do agente:
+### 2.3. Agent Orchestration Layer (`src/orchestration`)
+Camada responsável por resolver políticas de domínio, contexto de memória, escolha de estratégia de agente e pós-processamento de evidências antes e depois de invocar o runtime puro:
+- **`AgentOrchestrator` (`IAgentOrchestrator`)**:
+  1. Seleciona a definição de agente (`AgentDefinition`) via `AgentDefinitionRegistry` (usando `agentId` opcional ou fallback `'support-default'`).
+  2. Aciona `InvestigationEngine` e `PlaybookRegistry` para enriquecer instruções quando a estratégia e os playbooks de domínio forem aplicáveis.
+  3. Coordena montagem de contexto e orçamento de tokens através do `MemoryContextCoordinator`.
+  4. Propaga `correlationId` e `AbortSignal` para o `AgentHarness` (reaproveitando o mesmo runtime puro para diferentes estratégias como `sre-investigation`, `incident-triage` e `session-summarizer`).
+  5. Após a execução, extrai evidências estruturadas das chamadas reais de ferramenta via `ToolEvidenceExtractor` e computa o relatório `EvidenceSufficiencyEvaluator` (`evidenceSufficiency`).
+- **`AgentDefinitionRegistry`**: Registro de perfis declarativos (`AgentDefinition`: `support-default`, `sre-investigation`, `incident-triage`, `session-summarizer`), parametrizando instruções de sistema, catálogo de ferramentas e metadados de estratégia sem alterar o `AgentHarness`.
+- **`MemoryContextCoordinator`**: Encapsula leitura da memória de curto prazo (Redis STM), busca vetorial + reranking de memórias de longo prazo (MongoDB LTM) e empacotamento via `ContextAssembler` / `TiktokenAdapter` antes da chamada ao `AgentHarness`.
+- **`ToolEvidenceExtractor`**: Popula o `EvidenceLedger` exclusivamente a partir dos registros bem-sucedidos de `ToolCallRecord` retornados pelo runtime, desacoplando extração de evidências das mensagens de protocolo LLM.
+
+### 2.4. Agent Harness Layer — Runtime Puro (`src/harness`)
+Runtime puramente agnóstico ao domínio encarregado apenas de executar o loop agentic sobre uma `AgentDefinition` e um contexto pré-montado (`preAssembledContext`):
 - **`AgentHarness`**:
-  1. Gera identificador único de execução (`runId`).
-  2. Consulta a memória de curto prazo (Redis) e busca memórias relevantes de longo prazo (MongoDB via Cosseno).
-  3. Aciona o `ContextAssembler` para empacotar o prompt respeitando o orçamento de tokens.
-  4. Executa o loop iterativo com o `ILLMProvider`.
-  5. Se o LLM requisitar chamada de ferramenta (`tool_call`), despacha para o `IMCPClient` e injeta a resposta de volta no contexto.
-  6. Finaliza a execução, persiste o `AgentRun` no MongoDB e agenda os jobs assíncronos de promoção de memória e auto-avaliação no BullMQ.
-- **`ContextAssembler`**: Injeta `systemInstructions`, memórias semânticas e trunca o histórico mais antigo quando necessário.
+  1. Gera ou preserva identificadores únicos de execução (`runId`) e correlação distribuída (`correlationId`).
+  2. Consome o `preAssembledContext` entregue pela camada de orquestração (sem acoplamento direto com STM, LTM, `ContextAssembler` ou `InvestigationEngine`).
+  3. Executa o loop iterativo com o `ILLMProvider` observando cancelamento cooperativo via `AbortSignal`.
+  4. Se o LLM requisitar chamada de ferramenta (`tool_call`), registra `callId` e `iteration`, despacha para o `IMCPClient`, aplica `ToolOutputSanitizer` e injeta a resposta no contexto.
+  5. Em interrupções controladas (timeout drain, max_iterations, loop ou `AbortSignal`), preserva resposta/mensagens com `partial: true` e status apropriado (`completed`, `timeout`, `cancelled`, `max_iterations` ou `failed`).
+  6. Finaliza a execução, persiste o `AgentRun` no MongoDB e emite eventos/telemetria enriquecidos com `runId` e `correlationId`.
 - **`ExecutionPolicy`**: Guardrail operacional de execução que gerencia os limites do agente:
   - `maxIterations`: Limite máximo de iterações de ferramentas por execução (padrão elevado para **12**, configurável via `MAX_TOOL_ITERATIONS`).
   - `maxIdenticalToolCalls`: Limite de chamadas idênticas consecutivas da mesma ferramenta antes de abortar por estagnação/loop (padrão: **2**, configurável via `MAX_IDENTICAL_TOOL_CALLS`).
@@ -140,28 +159,19 @@ Runtime desacoplado encarregado de executar o ciclo de vida do agente:
   - Aplica supressão recursiva de chaves vazias (`null`, listas e objetos vazios).
   - Trunca listas e logs mantendo preservação de início (head) e fim (tail, onde constam stack traces e causas reais).
   - Preserva integralmente o payload original em `AgentRun.toolCalls` para auditoria fiel.
-- **Assinatura Canônica de Ferramentas & Trava Anti-Loop (`getToolCallSignature`)**:
+- **Assinatura Canônica de Ferramentas & Estratégia de Deduplicação (`getToolCallSignature` + `IToolDeduplicationStrategy`)**:
   - Algoritmo de hashing determinístico (`sortKeysRecursively`) que normaliza a ordem das chaves dos parâmetros JSON (`name:sortedParamsJson`).
-  - Rastreia chamadas consecutivas: se a mesma assinatura for requisitada repetidamente ($\ge 2$ vezes), o Harness intercepta antes da chamada redundante ao servidor MCP.
-  - Injeta aviso de sistema orientando o modelo a sintetizar as evidências obtidas e aciona fallback (`agent.llm_call:loop_detected_fallback`), evitando travamentos, gasto descontrolado de tokens e loops cognitivos.
-- **Detector Anti-Loop Semântico & por Alvo (`getToolTargetKey`)**:
-  - Extrai identificadores de alvos principais (`table_name`, `table`, `query`, `collection_name`, `pod_name`, `service_name`, `endpoint`, etc.) normalizando espaçamentos (`\s+` -> `' '`) e descartando parâmetros cosméticos secundários (`output_format`, `format`, `max_rows`, `limit`, `step`, `pretty`, `verbose`, etc.).
-  - Rastreia `consecutiveTargetCalls`: bloqueia reexecuções redundantes que variem apenas formatação sobre o mesmo recurso já na 2ª tentativa, forçando síntese imediata com os dados já obtidos.
+  - Delega a detecção de alvo semântico para `IToolDeduplicationStrategy` (`DefaultToolDeduplicationStrategy` genérico no Harness ou `InfrastructureToolDeduplicationStrategy` injetado via DI para infraestrutura/SRE).
+  - Ao detectar repetições idênticas ou sobre o mesmo recurso, o Harness intercepta antes da chamada redundante ao MCP, injeta aviso orientativo e aciona síntese graciosa (`agent.llm_call:loop_detected_fallback`).
 - **Dreno Gracioso por Proximidade de Timeout Global (`Graceful Timeout Drain`)**:
   - Parâmetro `timeoutDrainMarginMs` na `ExecutionPolicy` (padrão: 20s, configurável via `TIMEOUT_DRAIN_MARGIN_MS`).
   - Verifica o tempo restante antes de cada nova ferramenta: `remainingMs = maxRunTimeMs - (Date.now() - startTime)`.
   - Ao atingir a margem de segurança, bloqueia novas invocações de ferramentas externas e injeta aviso de sistema orientando o LLM a resumir as evidências coletadas em uma chamada com ferramentas vazias `[]` e timeout restrito à margem.
-  - O `AgentRun` é finalizado com status `'completed'` (ou mantendo o resumo diagnóstico) em vez de ser abortado abruptamente como falha genérica (`'failed'`).
-- **`InvestigationEngine`**:
-  - Avalia a mensagem inicial do usuário e o histórico de contexto.
-  - Consulta o `PlaybookRegistry` e seleciona os playbooks adequados (retorna `null` em modo conversacional comum).
-  - Injeta o protocolo universal SRE (*Triagem ➔ Hipótese ➔ Coleta de Evidências ➔ Correlação Cruzada ➔ Calibração de Certeza Anti-Alucinação ➔ Session Summary*).
-  - **Protocolo de Incerteza Calibrada (Anti-Alucinação)**: Proíbe afirmações categóricas quando ferramentas retornam telemetria normal/saudável; obriga adoção de `[HIPÓTESE CONDICIONAL - EVIDÊNCIA INCONCLUSIVA]` com detalhamento de verificações normais, disclaimer de ausência de evidência direta, hipóteses sugestivas e próximas ferramentas recomendadas.
-  - Extrai e valida o `SessionSummary` estruturado na finalização do atendimento, expondo o getter `isConditional`.
+  - O `AgentRun` é finalizado com status `'completed'` (ou mantendo síntese parcial quando aplicável) em vez de ser abortado abruptamente como falha genérica (`'failed'`).
 
-### 2.4. Use Cases (`src/usecases`)
-Orquestram os fluxos de aplicação sem acoplar a regras específicas de canais:
-- `ProcessAgentResponseUseCase`: Ponto de entrada chamado por webhooks ou workers para carregar contexto e invocar o Harness. Suporta resolução via `SpaceMapping` (Slack / Google Chat) ou resolução direta via prefixo `web:<workspaceId>` para o canal Web Chat, mantendo os guards cross-tenant.
+### 2.5. Use Cases (`src/usecases`)
+Orquestram os fluxos de aplicação sem acoplar a regras específicas de canais ou detalhes do loop agentic:
+- `ProcessAgentResponseUseCase`: Ponto de entrada chamado por webhooks ou workers para validar contexto, gerenciar sessão, propagar `correlationId` e delegar a resolução completa ao `IAgentOrchestrator` (o qual seleciona estratégia, monta memória e invoca o `AgentHarness`). Suporta resolução via `SpaceMapping` (Slack / Google Chat) ou resolução direta via prefixo `web:<workspaceId>` para o canal Web Chat, mantendo os guards cross-tenant.
 - `RegisterTenantUseCase`, `RegisterUserUseCase`, `LoginUserUseCase`, `RegisterChatConfigUseCase`.
 
 ### 2.5. Infrastructure (`src/infrastructure`)
@@ -292,8 +302,8 @@ O Support Agent evoluiu sua integração MCP de uma conexão ponto-a-ponto isola
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                              ProcessAgentResponseUseCase                               │
-│                         (Avalia Playbooks & Seleciona Domínios)                         │
+│                     AgentOrchestrator (InvestigationEngine + Registry)                  │
+│                       (Avalia Playbooks, Seleciona Domínios & Estratégia)              │
 └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                             │
                                             ▼
@@ -398,7 +408,7 @@ O sistema possui observabilidade completa integrada aos três pilares:
 
 | Pilar | Tecnologia | Detalhes |
 |---|---|---|
-| **Logs** | Pino + Grafana Loki | Formato JSON estruturado com correlação via `trace_id`, `span_id`, `tenantId` e `runId`. |
+| **Logs** | Pino + Grafana Loki | Formato JSON estruturado com correlação via `trace_id`, `span_id`, `tenantId`, `correlationId`, `runId` e `callId`. |
 | **Métricas** | Prometheus | Expostas em `/metrics`. Coletam latência do loop agentic, contadores de tokens, chamadas MCP e gauges de avaliação. |
 | **Tracing** | OpenTelemetry + Tempo | Spans granulares por requisição HTTP, iteração do Harness, chamadas de LLM, embeddings, operações de repositório e anotação contextual de loops (`agent.loop_detected`). |
 
@@ -428,9 +438,9 @@ Para suportar investigações de incidentes de TI com início, meio e encerramen
                          │     └── 'REJECT_CLOSURE'  ──► Reverte para ACTIVE + Continua Investigação
                          └── Não: Checa Comando /encerrar
                                ├── Sim ──► Fecha CLOSED_BY_USER + Emite Summary
-                               └── Não ──► session.touch() + Executa AgentHarness
+                               └── Não ──► session.touch() + Executa AgentOrchestrator ──► AgentHarness
                                                  │
-                                 Harness emitiu SessionSummary?
+                                 Orquestração emitiu SessionSummary?
                                        ├── Sim ──► session.proposeClosure() -> AWAITING_CONFIRMATION
                                        └── Não ──► Mantém ACTIVE
                                                  │
