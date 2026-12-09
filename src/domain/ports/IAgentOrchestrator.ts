@@ -4,10 +4,12 @@ import type { IMCPClient } from "./IMCPClient.js";
 import type { AgentRunResult } from "./IAgentHarness.js";
 import type { SessionSummary } from "../workflows/SessionSummary.js";
 import type { EvidenceLedger } from "../workflows/EvidenceLedger.js";
+import type { EvidenceSufficiencyReport } from "../workflows/EvidenceSufficiencyEvaluator.js";
 
 export interface AgentOrchestrationInput {
     correlationId?: string;
     runId?: string;
+    agentId?: string;
     tenantId: string;
     workspaceId: string;
     threadId: string;
@@ -27,6 +29,7 @@ export interface AgentOrchestrationResult {
     hadSummary: boolean;
     extractedSummary: SessionSummary | null;
     playbookIds?: string[];
+    evidenceSufficiency?: EvidenceSufficiencyReport;
 }
 
 export interface IAgentOrchestrator {

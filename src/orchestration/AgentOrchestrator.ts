@@ -11,6 +11,10 @@ import type { SessionSummary } from "../domain/workflows/SessionSummary.js";
 import type { MemoryContextCoordinator } from "./MemoryContextCoordinator.js";
 import { ToolEvidenceExtractor } from "./ToolEvidenceExtractor.js";
 import { AgentDefinitionRegistry } from "./AgentDefinitionRegistry.js";
+import {
+    EvidenceSufficiencyEvaluator,
+    type EvidenceSufficiencyReport,
+} from "../domain/workflows/EvidenceSufficiencyEvaluator.js";
 import { logger } from "../config/logger.js";
 
 const log = logger.child({ module: 'AgentOrchestrator' });
@@ -21,7 +25,8 @@ export class AgentOrchestrator implements IAgentOrchestrator {
         private readonly memoryCoordinator?: MemoryContextCoordinator,
         private readonly investigationEngine?: InvestigationEngine,
         private readonly evidenceExtractor: ToolEvidenceExtractor = new ToolEvidenceExtractor(),
-        private readonly agentDefinitionRegistry: AgentDefinitionRegistry = AgentDefinitionRegistry.createDefault()
+        private readonly agentDefinitionRegistry: AgentDefinitionRegistry = AgentDefinitionRegistry.createDefault(),
+        private readonly evidenceSufficiencyEvaluator: EvidenceSufficiencyEvaluator = new EvidenceSufficiencyEvaluator()
     ) {}
 
     async resolve(input: AgentOrchestrationInput): Promise<AgentOrchestrationResult> {
@@ -92,7 +97,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             metadata.playbookIds = investigationPlan.playbookIds;
         }
 
-        const targetAgentId = investigationPlan ? 'sre-investigation' : 'support-default';
+        const targetAgentId = input.agentId ?? (investigationPlan ? 'sre-investigation' : 'support-default');
         const agent = this.agentDefinitionRegistry.resolve(targetAgentId, {
             systemInstructions: investigationPlan?.systemInstructions,
             tools: mcpTools,
@@ -131,9 +136,16 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             });
         }
 
-        // 7. Extração de evidências de domínio a partir das tool calls bem-sucedidas
-        if (input.evidenceLedger && runResult.toolCalls.length > 0) {
-            this.evidenceExtractor.extractToLedger(runResult.toolCalls, input.evidenceLedger);
+        // 7. Extração de evidências de domínio e avaliação de suficiência
+        let evidenceSufficiency: EvidenceSufficiencyReport | undefined;
+        if (input.evidenceLedger) {
+            if (runResult.toolCalls.length > 0) {
+                this.evidenceExtractor.extractToLedger(runResult.toolCalls, input.evidenceLedger);
+            }
+            evidenceSufficiency = this.evidenceSufficiencyEvaluator.evaluate(
+                input.evidenceLedger,
+                investigationPlan?.playbookIds
+            );
         }
 
         // 8. Pós-processamento de domínio (SessionSummary)
@@ -166,6 +178,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             hadSummary,
             extractedSummary,
             playbookIds: investigationPlan?.playbookIds,
+            evidenceSufficiency,
         };
     }
 }
