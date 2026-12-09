@@ -106,7 +106,7 @@
 
 **Branch:** `feature/harness-phase-4-strategies` (base: `feature/harness-separation`)  
 **Depende de:** Fase 3  
-**Status:** Em Andamento 🔄
+**Status:** Concluída ✅
 
 ### Sub-Fase 4A: Registro Declarativo de Agentes (`AgentDefinitionRegistry`)
 - [x] Criar `src/orchestration/AgentDefinitionRegistry.ts` registrando `support-default`, `sre-investigation`, `incident-triage` e `session-summarizer`
@@ -127,9 +127,9 @@
 - [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261209 - integrar EvidenceSufficiencyEvaluator e agentes especializados no AgentOrchestrator`)
 
 ### Sub-Fase 4D: Verificação de Intocabilidade do `AgentHarness`, Atualização do Roadmap & Fechamento
-- [ ] Verificar que `src/harness/AgentHarness.ts` não sofreu nenhuma alteração na Fase 4 (`git diff`)
-- [ ] Atualizar `roadmap.md` marcando Fase 6.5 como Concluída ✅ e Fase 7 como Próximo Foco
-- [ ] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`AAAAmmDD - ...`)
+- [x] Verificar que `src/harness/AgentHarness.ts` não sofreu nenhuma alteração na Fase 4 (`git diff`)
+- [x] Atualizar `roadmap.md` marcando Fase 6.5 como Concluída ✅ e Fase 7 como Próximo Foco
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261209 - concluir Fase 4 e atualizar TODO e roadmap com encerramento da Fase 6.5`)
 
 ---
 

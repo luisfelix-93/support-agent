@@ -19,15 +19,16 @@ Este documento apresenta o catálogo completo de recursos e capacidades técnica
 11. [Ciclo de Vida Híbrido de Sessão de Investigação (Session Lifecycle)](#11-ciclo-de-vida-híbrido-de-sessão-de-investigação-session-lifecycle)
 12. [Resiliência Operacional contra Timeouts, Anti-Loop Semântico e Síntese Graciosa](#12-resiliência-operacional-contra-timeouts-anti-loop-semântico-e-síntese-graciosa)
 13. [Web Chat na Plataforma & Polling REST (Fase 12)](#13-web-chat-na-plataforma--polling-rest-fase-12)
+14. [Arquitetura Desacoplada em 3 Camadas, Contratos Canônicos & Estratégias de Agentes (Fase 6.5)](#14-arquitetura-desacoplada-em-3-camadas-contratos-canônicos--estratégias-de-agentes-fase-65)
 
 ---
 
 ## 1. Runtime Agentic & Loop de Raciocínio (Agent Harness)
 
-O agente opera através de um runtime autônomo desacoplado (`IAgentHarness`), capaz de resolver solicitações complexas por meio de raciocínio iterativo:
+O agente opera através da separação explícita entre a camada de orquestração (`IAgentOrchestrator` / `AgentOrchestrator`) e um runtime autônomo puro (`IAgentHarness` / `AgentHarness`), capaz de resolver solicitações complexas por meio de raciocínio iterativo sem acoplar regras de negócio ou memória ao loop de execução:
 
-- **Loop Iterativo Autônomo**: Avalia a entrada do usuário, decide se necessita de informações externas e invoca ferramentas dinamicamente até formular a resposta final.
-- **Rastreamento por `runId`**: Cada interação gera um identificador único (UUID v4) que amarra todos os logs, métricas, traces e registros analíticos.
+- **Loop Iterativo Autônomo Puro**: Recebe `AgentDefinition` e `preAssembledContext`, gerencia iterações LLM/MCP, suporta cancelamento cooperativo via `AbortSignal` e preserva resultados parciais (`partial: true`) quando interrompido por timeout, limite de iterações ou cancelamento.
+- **Rastreamento por `correlationId`, `runId` e `callId`**: Cada interação propaga um `correlationId` ponta a ponta da entrada ao runtime, associa um `runId` único por execução e identifica cada chamada de ferramenta com `callId` e `iteration`.
 - **Guardrails de Execução (`ExecutionPolicy`)**:
   - Limite operacional padrão de **12 iterações de ferramentas** por execução (`MAX_TOOL_ITERATIONS`), viabilizando investigações aprofundadas em um único turno sem interrupções precoces.
   - Timeout por iteração (`MCP_TIMEOUT_MS`), timeout de resposta do LLM (`LLM_TIMEOUT_MS`) e timeout global de processamento (`MAX_RUN_TIME_MS`).
@@ -108,8 +109,8 @@ Cada interação processada é registrada como uma entidade imutável de telemet
 - **Dados Registrados por Run**:
   - `runId`, `tenantId`, `workspaceId`, `threadId`.
   - Timestamp de início, término e `durationMs`.
-  - Número total de iterações e status final (`completed`, `failed`, `timeout`).
-  - Histórico detalhado de ferramentas invocadas (nome, argumentos, duração e status).
+  - Número total de iterações e status final (`completed`, `failed`, `timeout`, `cancelled`, `max_iterations`).
+  - Histórico detalhado de ferramentas invocadas (`callId`, `iteration`, nome, argumentos, duração e status).
   - Chamadas de LLM (tokens de entrada, tokens de saída, tokens totais, latência).
 - **Cálculo Automático de Custos em USD**:
   - Tabela de preços atualizada por milhão de tokens para cada modelo (OpenAI, Anthropic, Gemini, DeepSeek).
@@ -185,7 +186,7 @@ O sistema avalia a qualidade de suas próprias respostas sem necessidade de inte
   - Contadores de erros por tipo de exceção.
 - **Logs Estruturados Pino**:
   - Saída nativa em formato JSON com carimbo de tempo ISO.
-  - Injeção automática de `trace_id`, `span_id`, `runId` e `tenantId` para correlação no **Grafana Loki**.
+  - Injeção automática de `trace_id`, `span_id`, `correlationId`, `runId`, `callId` e `tenantId` para correlação no **Grafana Loki**.
 - **Tracing Distribuído OpenTelemetry**:
   - Exportação OTLP para o **Grafana Tempo**.
   - Rastreamento ponta a ponta desde o recebimento do webhook até o despacho da mensagem de resposta.
@@ -254,8 +255,8 @@ O Support Agent implementa um **ciclo de vida formal de sessões de investigaç�
 
 Para eliminar incidentes de estouro de tempo limite global e evitar ciclos improdutivos de exploração de ferramentas, o Support Agent conta com salvaguardas avançadas no runtime `AgentHarness`:
 
-- **Detector Anti-Loop Semântico & por Alvo (`getToolTargetKey`)**:
-  - Extrai o recurso/alvo principal de ferramentas de diagnóstico (`table_name`, `table`, `query`, `collection_name`, `pod_name`, `service_name`, `endpoint`, etc.).
+- **Detector Anti-Loop Semântico & por Alvo (`IToolDeduplicationStrategy` / `InfrastructureToolDeduplicationStrategy`)**:
+  - Estratégia plugável injetada no runtime que extrai o recurso/alvo principal de ferramentas de diagnóstico (`table_name`, `table`, `query`, `collection_name`, `pod_name`, `service_name`, `endpoint`, etc.).
   - Normaliza espaçamentos e desconsidera variações cosméticas secundárias (`output_format`, `format`, `pretty`, `verbose`, etc.).
   - Trava chamadas consecutivas redundantes para o mesmo recurso na 2ª tentativa, prevenindo que o LLM alterne entre JSON e Markdown sem agregar evidências novas.
 - **Síntese Graciosa por Proximidade de Timeout Global (`Graceful Timeout Drain`)**:
@@ -280,5 +281,24 @@ O Support Agent disponibiliza um canal nativo de **Web Chat** para a plataforma 
   - Aplica allowlist estrita de papéis (`user` e `assistant`), garantindo que mensagens internas `system` (saídas de ferramentas MCP e avisos do harness) nunca sejam expostas ao navegador.
 - **Persistência Defensiva & Ciclo de Vida (`WebChatAdapter` + `SessionTimeoutSweeper`)**:
   - `WebChatAdapter` garante que mensagens de fallback/erro e avisos de inatividade do `SessionTimeoutSweeper` (que reconhece threads `web:`) sejam gravados no `ChatRepository` sem duplicar respostas já persistidas pelo `ProcessAgentResponseUseCase`.
+
+---
+
+## 14. Arquitetura Desacoplada em 3 Camadas, Contratos Canônicos & Estratégias de Agentes (Fase 6.5)
+
+O pipeline de raciocínio e resolução de incidentes passou a separar claramente **execução pura** de **resolução de domínio e estratégias de agentes**:
+
+- **Separação em 3 Camadas**:
+  - **Use Cases (`ProcessAgentResponseUseCase`)**: Gerenciam entrada do canal, `SpaceMapping` / `web:`, sessão de investigação e propagação de `correlationId`.
+  - **Orquestração (`src/orchestration`)**: Composta por `AgentOrchestrator`, `MemoryContextCoordinator` (STM + LTM + `ContextAssembler`), `AgentDefinitionRegistry` e `ToolEvidenceExtractor`.
+  - **Runtime Puro (`src/harness/AgentHarness.ts`)**: Executa exclusivamente o ciclo LLM + Tool Dispatch sobre `AgentDefinition` e `preAssembledContext`, com proteção por testes arquiteturais (`HarnessBoundary.test.ts`).
+- **Contratos Canônicos & Cancelamento (`src/domain/contracts/AgentContracts.ts`)**:
+  - Padronização de `AgentMessage`, `ToolDefinition`, `AgentExecutionContext`, `AgentExecutionRequest`, `AgentExecutionResult`, `AbortSignal`, status `'cancelled'` / `'max_iterations'` e entrega de mensagens parciais (`partial`).
+  - Extração fiel de evidências em `ToolEvidenceExtractor`, populando `EvidenceLedger` apenas a partir de `ToolCallRecord` reais executados com sucesso.
+- **Catálogo Multi-Estratégia (`AgentDefinitionRegistry`) & Playbooks Orientados a Domínio**:
+  - Registro declarativo de perfis de agente (`support-default`, `sre-investigation`, `incident-triage`, `session-summarizer`) selecionáveis via `agentId` sobre o mesmo runtime puro `AgentHarness`.
+  - Expansão do `PlaybookRegistry` com `listIds()` e `getByDomain(domain)` para descoberta dinâmica por domínio.
+- **Avaliação Estruturada de Suficiência de Evidências (`EvidenceSufficiencyEvaluator`)**:
+  - Analisa as entradas coletadas no `EvidenceLedger` ao fim da execução e gera relatório de suficiência (`high`, `medium`, `low`, `insufficient`) anexado ao resultado da orquestração.
 
 
