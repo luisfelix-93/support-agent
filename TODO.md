@@ -115,10 +115,10 @@
 - [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - criar AgentDefinitionRegistry com definicoes declarativas de agentes`)
 
 ### Sub-Fase 4B: `EvidenceSufficiencyEvaluator` e Evolução do `PlaybookRegistry`
-- [ ] Adicionar `getByDomain` e `listIds` em `src/domain/workflows/PlaybookRegistry.ts`
-- [ ] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.ts` avaliando cobertura e confiança de evidências (`high`, `medium`, `low`, `insufficient`)
-- [ ] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.test.ts` e expandir `src/domain/workflows/PlaybookRegistry.test.ts`
-- [ ] Validar `npm run build` e `npm run test:unit` e commitar (`AAAAmmDD - ...`)
+- [x] Adicionar `getByDomain` e `listIds` em `src/domain/workflows/PlaybookRegistry.ts`
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.ts` avaliando cobertura e confiança de evidências (`high`, `medium`, `low`, `insufficient`)
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.test.ts` e expandir `src/domain/workflows/PlaybookRegistry.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - implementar EvidenceSufficiencyEvaluator e evoluir PlaybookRegistry`)
 
 ### Sub-Fase 4C: Integração da Suficiência e Especializações no `AgentOrchestrator` + Teste E2E
 - [ ] Atualizar `src/domain/ports/IAgentOrchestrator.ts` com `agentId?: string` e `evidenceSufficiency?: EvidenceSufficiencyReport`

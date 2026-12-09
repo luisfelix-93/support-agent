@@ -23,6 +23,20 @@ export class PlaybookRegistry {
         return Array.from(this.playbooks.values());
     }
 
+    listIds(): string[] {
+        return Array.from(this.playbooks.keys());
+    }
+
+    getByDomain(domain: string): IInvestigationPlaybook[] {
+        if (!domain || domain.trim() === '') {
+            return [];
+        }
+        const normalizedDomain = domain.trim().toLowerCase();
+        return Array.from(this.playbooks.values()).filter(
+            (playbook) => playbook.domain?.toLowerCase() === normalizedDomain
+        );
+    }
+
     findMatchingPlaybooks(userMessage: string, context?: ChatContext): IInvestigationPlaybook[] {
         const matches: IInvestigationPlaybook[] = [];
         for (const playbook of this.playbooks.values()) {
