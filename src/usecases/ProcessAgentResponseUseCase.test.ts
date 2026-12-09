@@ -122,7 +122,7 @@ describe('ProcessAgentResponseUseCase', () => {
             true
         );
         tenantRepo = makeTenantRepo({ findByWorkspaceId: vi.fn().mockResolvedValue(copilotTenant) });
-        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, harness);
+        useCase = new ProcessAgentResponseUse(spaceMappingRepo, tenantRepo, chatRepo, new AgentOrchestrator(harness));
 
         const mockLlmProvider = {
             generateResponse: vi.fn().mockResolvedValue({ type: 'text', content: 'Resposta Copilot' }),

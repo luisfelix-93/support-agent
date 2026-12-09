@@ -57,7 +57,6 @@ describe('AgentOrchestrator', () => {
             playbooksInvolved: ['api-error'],
             evidence: { logs: [], metrics: [] },
             recommendedActions: ['Aumentar pool'],
-            generatedAt: new Date(),
         });
 
         const investigationEngine: any = {
