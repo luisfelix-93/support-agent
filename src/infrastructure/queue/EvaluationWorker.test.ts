@@ -197,6 +197,27 @@ describe('EvaluationWorker', () => {
         expect(savedResult.agentVersion).toBe(getAgentVersion());
     });
 
+    it('deve repassar workspaceId para LLMFactory.create quando provider for github-copilot', async () => {
+        const copilotTenant = new Tenant(
+            'ws-prod',
+            { provider: 'github-copilot', model: 'gpt-4o' },
+            { url: 'http://localhost:3000', apiKey: 'fake-mcp' },
+            true
+        );
+        vi.mocked(tenantRepository.findByWorkspaceId).mockResolvedValueOnce(copilotTenant);
+
+        worker.start();
+        const processor = vi.mocked(Worker).mock.calls[0][1] as any;
+
+        await processor({ id: 'job-copilot', data: sampleJobData });
+
+        expect(LLMFactory.create).toHaveBeenCalledWith(
+            copilotTenant.llmConfig,
+            { workspaceId: 'ws-prod' }
+        );
+        expect(evaluationRepository.save).toHaveBeenCalledTimes(1);
+    });
+
     it('deve fechar o worker ao chamar stop()', async () => {
         worker.start();
         await worker.stop();

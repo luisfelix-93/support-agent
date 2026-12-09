@@ -71,7 +71,9 @@ export class MemoryPromotionWorker {
                                 return;
                             }
 
-                            const llmProvider = LLMFactory.create(tenant.llmConfig);
+                            const llmProvider = tenant.llmConfig.provider === 'github-copilot'
+                                ? LLMFactory.create(tenant.llmConfig, { workspaceId: tenant.workspaceId })
+                                : LLMFactory.create(tenant.llmConfig);
                             const domainMessages = (messages || []).map(
                                 m => new Message(crypto.randomUUID(), m.role, m.content)
                             );

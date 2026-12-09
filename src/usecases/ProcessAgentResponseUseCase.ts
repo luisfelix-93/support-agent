@@ -192,7 +192,9 @@ export class ProcessAgentResponseUse {
             context.addMessage(new Message(crypto.randomUUID(), 'user', userText));
 
             // 3. Instancia provedores e ferramentas dinamicamente para este tenant
-            const llmProvider = LLMFactory.create(tenant.llmConfig);
+            const llmProvider = tenant.llmConfig.provider === 'github-copilot'
+                ? LLMFactory.create(tenant.llmConfig, { workspaceId: tenant.workspaceId })
+                : LLMFactory.create(tenant.llmConfig);
 
             // 4. Instanciação e cache do MCPClient (suporte a single server e Multi-MCP Composite)
             const isMultiMcp = Boolean(tenant.mcpServers && tenant.mcpServers.length > 1);

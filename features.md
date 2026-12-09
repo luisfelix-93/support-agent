@@ -58,6 +58,7 @@ O sistema implementa uma camada de abstração unificada (`ILLMProvider`) que pe
 | **Anthropic** | `claude-3-5-sonnet`, `claude-3-opus`, `claude-3-haiku` | Anthropic SDK oficial (Messages API com tool use) |
 | **DeepSeek** | `deepseek-chat` (V3), `deepseek-reasoner` (R1) | OpenAI Compatible API via `baseURL` |
 | **Google Gemini** | `gemini-1.5-pro`, `gemini-1.5-flash` | Google Generative AI SDK |
+| **GitHub Copilot** | Modelos disponíveis na assinatura Copilot do workspace (ex.: `gpt-4o`, `claude-3.5-sonnet`, etc. via catálogo dinâmico) | OAuth Device Flow + Token Exchange + OpenAI Compatible API (`api.githubcopilot.com`) |
 
 - **Troca Transparente**: A configuração do provedor, modelo e chave de API é definida por `tenantId` no MongoDB, sem necessidade de reiniciar a aplicação.
 - **Tradução Automática de Ferramentas**: O Harness converte esquemas de ferramentas MCP para o formato nativo de function calling de cada provedor (ex: OpenAI `tools` vs Anthropic `tools`).

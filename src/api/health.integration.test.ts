@@ -21,6 +21,16 @@ vi.mock('../config/container.js', () => ({
         register: vi.fn(),
         getByWorkspaceId: vi.fn(),
     },
+    copilotAuthController: {
+        startDeviceFlow: vi.fn(),
+        getDeviceStatus: vi.fn(),
+        streamDeviceEvents: vi.fn(),
+        getConnectionStatus: vi.fn(),
+        disconnect: vi.fn(),
+    },
+    llmModelsController: {
+        listCopilotModels: vi.fn(),
+    },
     queueWorker: { stop: vi.fn() },
     memoryPromotionWorker: { stop: vi.fn() },
     redisConnection: { quit: vi.fn() },
