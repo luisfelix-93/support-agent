@@ -4,12 +4,13 @@ import type {
     AgentOrchestrationInput,
     AgentOrchestrationResult,
 } from "../domain/ports/IAgentOrchestrator.js";
-import type { IAgentHarness, AgentDefinition } from "../domain/ports/IAgentHarness.js";
+import type { IAgentHarness } from "../domain/ports/IAgentHarness.js";
 import type { ToolFilterOptions } from "../domain/ports/IMCPClient.js";
 import type { InvestigationEngine } from "../domain/workflows/InvestigationEngine.js";
 import type { SessionSummary } from "../domain/workflows/SessionSummary.js";
 import type { MemoryContextCoordinator } from "./MemoryContextCoordinator.js";
 import { ToolEvidenceExtractor } from "./ToolEvidenceExtractor.js";
+import { AgentDefinitionRegistry } from "./AgentDefinitionRegistry.js";
 import { logger } from "../config/logger.js";
 
 const log = logger.child({ module: 'AgentOrchestrator' });
@@ -19,7 +20,8 @@ export class AgentOrchestrator implements IAgentOrchestrator {
         private readonly harness: IAgentHarness,
         private readonly memoryCoordinator?: MemoryContextCoordinator,
         private readonly investigationEngine?: InvestigationEngine,
-        private readonly evidenceExtractor: ToolEvidenceExtractor = new ToolEvidenceExtractor()
+        private readonly evidenceExtractor: ToolEvidenceExtractor = new ToolEvidenceExtractor(),
+        private readonly agentDefinitionRegistry: AgentDefinitionRegistry = AgentDefinitionRegistry.createDefault()
     ) {}
 
     async resolve(input: AgentOrchestrationInput): Promise<AgentOrchestrationResult> {
@@ -81,7 +83,7 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             contextUtilization = prepared.contextUtilization;
         }
 
-        // 4. Montagem declarativa da definição de agente
+        // 4. Montagem declarativa da definição de agente via Registry
         const metadata: Record<string, unknown> = {
             memoriesInjected,
             contextUtilization,
@@ -90,12 +92,12 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             metadata.playbookIds = investigationPlan.playbookIds;
         }
 
-        const agent: AgentDefinition = {
-            id: investigationPlan ? 'sre-investigation' : 'support-default',
+        const targetAgentId = investigationPlan ? 'sre-investigation' : 'support-default';
+        const agent = this.agentDefinitionRegistry.resolve(targetAgentId, {
             systemInstructions: investigationPlan?.systemInstructions,
             tools: mcpTools,
             metadata,
-        };
+        });
 
         // 5. Execução pura no AgentHarness
         const runResult = await this.harness.run({
@@ -110,11 +112,11 @@ export class AgentOrchestrator implements IAgentOrchestrator {
             llmProvider: input.llmProvider,
             mcpClient: input.mcpClient,
             agent,
-            tools: mcpTools,
-            systemInstructions: investigationPlan?.systemInstructions,
+            tools: agent.tools as any[] | undefined,
+            systemInstructions: agent.systemInstructions,
             preAssembledContext: Boolean(this.memoryCoordinator),
             signal: input.signal,
-            metadata,
+            metadata: agent.metadata,
         });
 
         // 6. Persistência de short-term memory e promoção assíncrona
