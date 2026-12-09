@@ -81,4 +81,16 @@ describe('PlaybookRegistry', () => {
         expect(registry.getAll()).toHaveLength(0);
         expect(registry.has('pb-1')).toBe(false);
     });
+
+    it('deve listar ids e filtrar playbooks por domínio com getByDomain()', () => {
+        const pbApi = { ...createMockPlaybook('api-error', 'API Error', true), domain: 'api' };
+        const pbK8s = { ...createMockPlaybook('kubernetes', 'K8s', true), domain: 'kubernetes' };
+        registry.register(pbApi);
+        registry.register(pbK8s);
+
+        expect(registry.listIds()).toEqual(['api-error', 'kubernetes']);
+        expect(registry.getByDomain('API').map(p => p.id)).toEqual(['api-error']);
+        expect(registry.getByDomain('kubernetes').map(p => p.id)).toEqual(['kubernetes']);
+        expect(registry.getByDomain('  ')).toEqual([]);
+    });
 });

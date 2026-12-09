@@ -106,11 +106,30 @@
 
 **Branch:** `feature/harness-phase-4-strategies` (base: `feature/harness-separation`)  
 **Depende de:** Fase 3  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
-- [ ] Consolidar definições declarativas de agentes (`AgentDefinition`) reutilizando `IAgentHarness`
-- [ ] Evoluir integração com `PlaybookRegistry`, `EvidenceLedger` e critérios de suficiência de evidências fora do Harness
-- [ ] Avaliar novas especializações de agentes somente para casos de uso concretos
+### Sub-Fase 4A: Registro Declarativo de Agentes (`AgentDefinitionRegistry`)
+- [x] Criar `src/orchestration/AgentDefinitionRegistry.ts` registrando `support-default`, `sre-investigation`, `incident-triage` e `session-summarizer`
+- [x] Integrar `AgentDefinitionRegistry` ao `src/orchestration/AgentOrchestrator.ts`
+- [x] Criar testes unitários em `src/orchestration/AgentDefinitionRegistry.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - criar AgentDefinitionRegistry com definicoes declarativas de agentes`)
+
+### Sub-Fase 4B: `EvidenceSufficiencyEvaluator` e Evolução do `PlaybookRegistry`
+- [x] Adicionar `getByDomain` e `listIds` em `src/domain/workflows/PlaybookRegistry.ts`
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.ts` avaliando cobertura e confiança de evidências (`high`, `medium`, `low`, `insufficient`)
+- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.test.ts` e expandir `src/domain/workflows/PlaybookRegistry.test.ts`
+- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - implementar EvidenceSufficiencyEvaluator e evoluir PlaybookRegistry`)
+
+### Sub-Fase 4C: Integração da Suficiência e Especializações no `AgentOrchestrator` + Teste E2E
+- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts` com `agentId?: string` e `evidenceSufficiency?: EvidenceSufficiencyReport`
+- [x] Integrar seleção de `agentId` e avaliação de suficiência no `src/orchestration/AgentOrchestrator.ts`
+- [x] Criar teste de integração `src/orchestration/AgentStrategies.integration.test.ts` reutilizando um único `AgentHarness` puro
+- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261209 - integrar EvidenceSufficiencyEvaluator e agentes especializados no AgentOrchestrator`)
+
+### Sub-Fase 4D: Verificação de Intocabilidade do `AgentHarness`, Atualização do Roadmap & Fechamento
+- [x] Verificar que `src/harness/AgentHarness.ts` não sofreu nenhuma alteração na Fase 4 (`git diff`)
+- [x] Atualizar `roadmap.md` marcando Fase 6.5 como Concluída ✅ e Fase 7 como Próximo Foco
+- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261209 - concluir Fase 4 e atualizar TODO e roadmap com encerramento da Fase 6.5`)
 
 ---
 
