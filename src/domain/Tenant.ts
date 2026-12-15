@@ -23,7 +23,8 @@ export class Tenant {
         public readonly llmConfig: LLMConfig,
         public readonly mcpConfig: MCPConfig,
         public readonly isActive: boolean = true,
-        mcpServers?: MCPServerConfig[]
+        mcpServers?: MCPServerConfig[],
+        public readonly fallbackLlmConfig?: LLMConfig
     ) {
         if (mcpServers && mcpServers.length > 0) {
             this.mcpServers = mcpServers;

@@ -328,6 +328,7 @@ describe('webChatRouter (Integration with authMiddleware, tenantGuard & E2E Flow
                     )
                 ),
                 save: vi.fn().mockResolvedValue(undefined),
+                updateLlmConfig: vi.fn().mockResolvedValue(true),
             };
 
             const harness = new AgentHarness();

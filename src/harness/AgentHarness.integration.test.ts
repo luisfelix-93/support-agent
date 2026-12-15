@@ -202,6 +202,7 @@ describe('AgentHarness Integration: Full Long-Term Memory & Evaluation Lifecycle
         tenantRepository = {
             findByWorkspaceId: vi.fn().mockResolvedValue(tenant),
             save: vi.fn(),
+            updateLlmConfig: vi.fn().mockResolvedValue(true),
         };
     });
 

@@ -17,6 +17,7 @@ function makeTenantRepo(overrides: Partial<ITenantRepository> = {}): ITenantRepo
     return {
         findByWorkspaceId: vi.fn().mockResolvedValue(null),
         save: vi.fn().mockResolvedValue(undefined),
+        updateLlmConfig: vi.fn().mockResolvedValue(true),
         ...overrides,
     };
 }

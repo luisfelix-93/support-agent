@@ -34,6 +34,7 @@ describe('MemoryPromotionWorker', () => {
         mockTenantRepository = {
             findByWorkspaceId: vi.fn(),
             save: vi.fn(),
+            updateLlmConfig: vi.fn().mockResolvedValue(true),
         };
 
         mockMemoryExtractor = {
