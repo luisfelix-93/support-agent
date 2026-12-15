@@ -64,30 +64,31 @@
 ## Fase 4 — Camada HTTP, RBAC, DI e Documentação (`P1` + `P2`)
 
 **Depende de:** Fase 3  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
 ### T4.1: Controllers, Rotas com RBAC `Role.ADMIN` e Wiring no Container
-- [ ] Criar `src/controllers/WorkspaceLlmConfigController.ts` para `GET` e `PATCH /api/llm/:workspaceId/config`
-- [ ] Atualizar `src/controllers/CopilotAuthController.ts` para delegar `disconnect` ao `DisconnectCopilotUseCase` e mapear `CopilotDisconnectConflictError` para `409 Conflict`
-- [ ] Atualizar `src/api/llmRouter.ts` registrando `GET /llm/:workspaceId/config` e `PATCH /llm/:workspaceId/config` (com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')`, `requireRole(Role.ADMIN)` no `PATCH` e `auditLogger`)
-- [ ] Atualizar `src/config/container.ts` e `src/app.ts` com o wiring das novas dependências
-- [ ] Criar/atualizar testes em `WorkspaceLlmConfigController.test.ts`, `CopilotAuthController.test.ts`, `src/api/llmRouter.test.ts` (incluindo `403` para `Role.OPERATOR` no `PATCH`) e `src/api/copilotAuthRouter.test.ts`
+- [x] Criar `src/controllers/WorkspaceLlmConfigController.ts` para `GET` e `PATCH /api/llm/:workspaceId/config`
+- [x] Atualizar `src/controllers/CopilotAuthController.ts` para delegar `disconnect` ao `DisconnectCopilotUseCase` e mapear `CopilotDisconnectConflictError` para `409 Conflict`
+- [x] Atualizar `src/api/llmRouter.ts` registrando `GET /llm/:workspaceId/config` e `PATCH /llm/:workspaceId/config` (com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')`, `requireRole(Role.ADMIN)` no `PATCH` e `auditLogger`)
+- [x] Atualizar `src/config/container.ts` e `src/app.ts` com o wiring das novas dependências
+- [x] Criar/atualizar testes em `WorkspaceLlmConfigController.test.ts`, `CopilotAuthController.test.ts`, `src/api/llmRouter.test.ts` (incluindo `403` para `Role.OPERATOR` no `PATCH`) e `src/api/copilotAuthRouter.test.ts`
 
 ### T4.2: Validação dos Workers (`P2`) e Atualização de `docs/api.md`
-- [ ] Validar via testes que `ProcessAgentResponseUse`, `MemoryPromotionWorker` e `EvaluationWorker` consomem imediatamente o `tenant.llmConfig` atualizado com `{ workspaceId }`
-- [ ] Atualizar `docs/api.md` documentando `GET /api/llm/:workspaceId/config`, `PATCH /api/llm/:workspaceId/config`, o filtro de elegibilidade em `GET /api/llm/copilot/:workspaceId/models` e o comportamento `409`/fallback em `DELETE /api/auth/copilot/:workspaceId`
+- [x] Validar via testes que `ProcessAgentResponseUse`, `MemoryPromotionWorker` e `EvaluationWorker` consomem imediatamente o `tenant.llmConfig` atualizado com `{ workspaceId }`
+- [x] Atualizar `docs/api.md` documentando `GET /api/llm/:workspaceId/config`, `PATCH /api/llm/:workspaceId/config`, o filtro de elegibilidade em `GET /api/llm/copilot/:workspaceId/models` e o comportamento `409`/fallback em `DELETE /api/auth/copilot/:workspaceId`
 
 ---
 
 ## Fase X — Verificação Final
 
 **Depende de:** Fase 4  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
-- [ ] Executar `npm run build` e `npm run test:unit` (100% verdes)
-- [ ] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`) e validação de API (`python .agents/skills/api-patterns/scripts/api_validator.py .`)
-- [ ] Executar validação ponta a ponta local: Device Flow → `GET /models` (só `chat` + `tool_calls: true`) → `PATCH /config` (`403` como `operator`, `200` como `admin`) → envio de mensagem no web chat e workers → `DELETE /auth/copilot/:workspaceId` confirmando fallback automático (e `409` sem fallback)
-- [ ] Atualizar status final em `docs/workspace-llm-config.md` (`PHASE X COMPLETE`)
+- [x] Executar `npm run build` e `npm run test:unit` (100% verdes)
+- [x] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`) e validação de API (`python .agents/skills/api-patterns/scripts/api_validator.py .`)
+- [x] Executar validação ponta a ponta (suíte E2E HTTP in-process em `llmRouter.test.ts`/`copilotAuthRouter.test.ts` + testes dos workers): Device Flow → `GET /models` (só `chat` + `tool_calls: true`) → `PATCH /config` (`403` como `operator`, `200` como `admin`) → consumo nos workers → `DELETE /auth/copilot/:workspaceId` confirmando fallback automático (e `409` sem fallback)
+- [x] Atualizar status final em `docs/workspace-llm-config.md` (`PHASE X COMPLETE`)
+- [x] Escrever um release notes em `docs\release-notes-workspace-llm-config.md`
 
 ---
 

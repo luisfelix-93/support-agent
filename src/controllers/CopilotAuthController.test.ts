@@ -5,6 +5,14 @@ import type {
     GitHubDeviceAuthService,
     PublicDeviceSessionState,
 } from '../infrastructure/llm/GitHubDeviceAuthService.js';
+import {
+    CopilotDisconnectConflictError,
+    type DisconnectCopilotResult,
+} from '../usecases/DisconnectCopilotUseCase.js';
+import {
+    InvalidWorkspaceLlmConfigError,
+    WorkspaceNotFoundError,
+} from '../usecases/GetWorkspaceLlmConfigUseCase.js';
 
 describe('CopilotAuthController', () => {
     let deviceAuthServiceMock: {
@@ -354,6 +362,107 @@ describe('CopilotAuthController', () => {
             expect(res.json).toHaveBeenCalledWith({
                 status: 'disconnected',
                 workspaceId: 'ws-1',
+            });
+        });
+    });
+
+    describe('disconnect com DisconnectCopilotUseCase', () => {
+        let disconnectUseCaseMock: {
+            execute: ReturnType<typeof vi.fn>;
+        };
+        let controllerWithUseCase: CopilotAuthController;
+
+        beforeEach(() => {
+            disconnectUseCaseMock = {
+                execute: vi.fn(),
+            };
+            controllerWithUseCase = new CopilotAuthController(
+                deviceAuthServiceMock as unknown as GitHubDeviceAuthService,
+                disconnectUseCaseMock
+            );
+        });
+
+        it('deve retornar 200 com fallbackApplied: true e activeLlm quando fallback for aplicado', async () => {
+            const expected: DisconnectCopilotResult = {
+                status: 'disconnected',
+                workspaceId: 'ws-1',
+                fallbackApplied: true,
+                activeLlm: {
+                    provider: 'openai',
+                    model: 'gpt-4o-mini',
+                },
+            };
+            disconnectUseCaseMock.execute.mockResolvedValueOnce(expected);
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1' } });
+            const res = createMockRes();
+
+            await controllerWithUseCase.disconnect(req, res);
+
+            expect(disconnectUseCaseMock.execute).toHaveBeenCalledWith('ws-1');
+            expect(deviceAuthServiceMock.disconnect).not.toHaveBeenCalled();
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith(expected);
+        });
+
+        it('deve retornar 409 quando CopilotDisconnectConflictError for lançada', async () => {
+            const conflictError = new CopilotDisconnectConflictError();
+            disconnectUseCaseMock.execute.mockRejectedValueOnce(conflictError);
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1' } });
+            const res = createMockRes();
+
+            await controllerWithUseCase.disconnect(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+            expect(res.json).toHaveBeenCalledWith({
+                error: conflictError.message,
+            });
+        });
+
+        it('deve retornar 400 quando InvalidWorkspaceLlmConfigError for lançada', async () => {
+            disconnectUseCaseMock.execute.mockRejectedValueOnce(
+                new InvalidWorkspaceLlmConfigError('workspaceId is required.')
+            );
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1' } });
+            const res = createMockRes();
+
+            await controllerWithUseCase.disconnect(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(res.json).toHaveBeenCalledWith({
+                error: 'workspaceId is required.',
+            });
+        });
+
+        it('deve retornar 404 quando WorkspaceNotFoundError for lançada', async () => {
+            disconnectUseCaseMock.execute.mockRejectedValueOnce(
+                new WorkspaceNotFoundError('Workspace "ws-1" not found.')
+            );
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1' } });
+            const res = createMockRes();
+
+            await controllerWithUseCase.disconnect(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(404);
+            expect(res.json).toHaveBeenCalledWith({
+                error: 'Workspace "ws-1" not found.',
+            });
+        });
+
+        it('deve retornar 500 quando ocorrer erro inesperado', async () => {
+            disconnectUseCaseMock.execute.mockRejectedValueOnce(new Error('Redis down'));
+
+            const req = createMockReq({ params: { workspaceId: 'ws-1' } });
+            const res = createMockRes();
+
+            await controllerWithUseCase.disconnect(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+            expect(res.json).toHaveBeenCalledWith({
+                error: 'Failed to disconnect GitHub Copilot.',
             });
         });
     });

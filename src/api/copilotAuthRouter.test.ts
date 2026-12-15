@@ -12,8 +12,12 @@ vi.mock('../usecases/LoginUserUseCase.js', () => ({
 import { createCopilotAuthRouter } from './copilotAuthRouter.js';
 import { CopilotAuthController } from '../controllers/CopilotAuthController.js';
 import { GitHubDeviceAuthService } from '../infrastructure/llm/GitHubDeviceAuthService.js';
+import type { CopilotModelCatalogService } from '../infrastructure/llm/CopilotModelCatalogService.js';
+import { DisconnectCopilotUseCase } from '../usecases/DisconnectCopilotUseCase.js';
 import { CopilotAuth } from '../domain/CopilotAuth.js';
+import { Tenant } from '../domain/Tenant.js';
 import type { ICopilotAuthRepository } from '../domain/ports/ICopilotAuthRepository.js';
+import type { ITenantRepository } from '../domain/ports/ITenantRepository.js';
 import { LoginUserUseCase } from '../usecases/LoginUserUseCase.js';
 import { Role } from '../domain/Role.js';
 
@@ -511,6 +515,179 @@ describe('copilotAuthRouter (Integration with authMiddleware & tenantGuard)', ()
             expect(redisMock.del).toHaveBeenCalledWith('copilot:token:ws-1');
             expect(authStore.has('ws-1')).toBe(false);
             expect(redisStore.has('copilot:token:ws-1')).toBe(false);
+        });
+    });
+
+    describe('DELETE /auth/copilot/:workspaceId integrado com DisconnectCopilotUseCase', () => {
+        let integratedServer: Server;
+        let integratedBaseUrl: string;
+        let tenantStore: Map<string, Tenant>;
+        let tenantRepoMock: ITenantRepository;
+        let catalogServiceMock: Pick<CopilotModelCatalogService, 'invalidateCache'>;
+
+        beforeEach(async () => {
+            tenantStore = new Map<string, Tenant>();
+
+            tenantRepoMock = {
+                findByWorkspaceId: vi.fn(async (workspaceId: string) => {
+                    return tenantStore.get(workspaceId) ?? null;
+                }),
+                save: vi.fn(async (tenant: Tenant) => {
+                    tenantStore.set(tenant.workspaceId, tenant);
+                }),
+                updateLlmConfig: vi.fn(async (workspaceId, llmConfig, fallbackLlmConfig) => {
+                    const existing = tenantStore.get(workspaceId);
+                    if (!existing) {
+                        return false;
+                    }
+                    const nextFallback =
+                        fallbackLlmConfig === null
+                            ? undefined
+                            : (fallbackLlmConfig ?? existing.fallbackLlmConfig);
+                    tenantStore.set(
+                        workspaceId,
+                        new Tenant(
+                            existing.workspaceId,
+                            llmConfig,
+                            existing.mcpConfig,
+                            existing.isActive,
+                            existing.mcpServers,
+                            nextFallback
+                        )
+                    );
+                    return true;
+                }),
+            };
+
+            catalogServiceMock = {
+                invalidateCache: vi.fn(async (workspaceId: string) => {
+                    redisStore.delete(`copilot:models:${workspaceId}`);
+                }),
+            };
+
+            const disconnectUseCase = new DisconnectCopilotUseCase(
+                tenantRepoMock,
+                deviceAuthService,
+                catalogServiceMock
+            );
+            const controller = new CopilotAuthController(deviceAuthService, disconnectUseCase);
+
+            const integratedApp = express();
+            integratedApp.use(express.json());
+            integratedApp.use('/api', createCopilotAuthRouter(controller));
+
+            await new Promise<void>((resolve) => {
+                integratedServer = integratedApp.listen(0, () => {
+                    const addr = integratedServer.address();
+                    if (addr && typeof addr === 'object') {
+                        integratedBaseUrl = `http://127.0.0.1:${addr.port}/api`;
+                    }
+                    resolve();
+                });
+            });
+
+            vi.mocked(LoginUserUseCase.verify).mockResolvedValue({
+                sub: 'admin-1',
+                email: 'admin@acme.com',
+                role: Role.ADMIN,
+                workspaceIds: ['ws-1'],
+            });
+        });
+
+        afterEach(async () => {
+            await new Promise<void>((resolve) => {
+                integratedServer.closeAllConnections?.();
+                integratedServer.close(() => resolve());
+            });
+        });
+
+        it('deve retornar 409 Conflict quando workspace estiver ativo em github-copilot sem fallback', async () => {
+            tenantStore.set(
+                'ws-1',
+                new Tenant(
+                    'ws-1',
+                    { provider: 'github-copilot', model: 'gpt-4o' },
+                    { url: 'https://mcp.acme.com', apiKey: '' },
+                    true
+                )
+            );
+            authStore.set(
+                'ws-1',
+                new CopilotAuth({
+                    workspaceId: 'ws-1',
+                    githubAccessToken: 'gho_keep_me',
+                    githubLogin: 'copilot-user',
+                })
+            );
+            redisStore.set('copilot:token:ws-1', 'cached-token');
+
+            const res = await fetch(`${integratedBaseUrl}/auth/copilot/ws-1`, {
+                method: 'DELETE',
+                headers: { Authorization: 'Bearer valid-jwt' },
+            });
+
+            expect(res.status).toBe(409);
+            expect(await res.json()).toEqual({
+                error: 'Cannot disconnect GitHub Copilot because it is the active provider and no fallback LLM configuration is available.',
+            });
+            expect(copilotAuthRepoMock.deleteByWorkspaceId).not.toHaveBeenCalled();
+            expect(authStore.has('ws-1')).toBe(true);
+            expect(redisStore.has('copilot:token:ws-1')).toBe(true);
+        });
+
+        it('deve retornar 200 OK com fallbackApplied: true e activeLlm quando houver fallback configurado', async () => {
+            tenantStore.set(
+                'ws-1',
+                new Tenant(
+                    'ws-1',
+                    { provider: 'github-copilot', model: 'gpt-4o' },
+                    { url: 'https://mcp.acme.com', apiKey: '' },
+                    true,
+                    undefined,
+                    { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-byok-backup' }
+                )
+            );
+            authStore.set(
+                'ws-1',
+                new CopilotAuth({
+                    workspaceId: 'ws-1',
+                    githubAccessToken: 'gho_to_disconnect',
+                    githubLogin: 'copilot-user',
+                })
+            );
+            redisStore.set('copilot:token:ws-1', 'cached-token');
+            redisStore.set('copilot:models:ws-1', '[]');
+
+            const res = await fetch(`${integratedBaseUrl}/auth/copilot/ws-1`, {
+                method: 'DELETE',
+                headers: { Authorization: 'Bearer valid-jwt' },
+            });
+
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({
+                status: 'disconnected',
+                workspaceId: 'ws-1',
+                fallbackApplied: true,
+                activeLlm: {
+                    provider: 'openai',
+                    model: 'gpt-4o-mini',
+                },
+            });
+            expect(tenantRepoMock.updateLlmConfig).toHaveBeenCalledWith(
+                'ws-1',
+                { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-byok-backup' },
+                null
+            );
+            expect(catalogServiceMock.invalidateCache).toHaveBeenCalledWith('ws-1');
+            expect(authStore.has('ws-1')).toBe(false);
+            expect(redisStore.has('copilot:token:ws-1')).toBe(false);
+            expect(redisStore.has('copilot:models:ws-1')).toBe(false);
+            expect(tenantStore.get('ws-1')?.llmConfig).toEqual({
+                provider: 'openai',
+                model: 'gpt-4o-mini',
+                apiKey: 'sk-byok-backup',
+            });
+            expect(tenantStore.get('ws-1')?.fallbackLlmConfig).toBeUndefined();
         });
     });
 });

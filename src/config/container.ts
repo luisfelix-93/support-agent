@@ -30,6 +30,10 @@ import { CopilotModelCatalogService } from '../infrastructure/llm/CopilotModelCa
 import { LLMFactory } from '../infrastructure/llm/LLMFactory.js';
 import { CopilotAuthController } from '../controllers/CopilotAuthController.js';
 import { LLMModelsController } from '../controllers/LLMModelsController.js';
+import { WorkspaceLlmConfigController } from '../controllers/WorkspaceLlmConfigController.js';
+import { GetWorkspaceLlmConfigUseCase } from '../usecases/GetWorkspaceLlmConfigUseCase.js';
+import { UpdateWorkspaceLlmConfigUseCase } from '../usecases/UpdateWorkspaceLlmConfigUseCase.js';
+import { DisconnectCopilotUseCase } from '../usecases/DisconnectCopilotUseCase.js';
 import { RegisterUserUseCase } from '../usecases/RegisterUserUseCase.js';
 import { LoginUserUseCase } from '../usecases/LoginUserUseCase.js';
 import { RegisterTenantUseCase } from '../usecases/RegisterTenantUseCase.js';
@@ -209,6 +213,20 @@ const associateTenantUseCase = new AssociateTenantToUserUseCase(userRepository, 
 
 export const registerChatConfigUseCase = new RegisterChatConfigUseCase(chatConfigRepository);
 export const getChatConfigUseCase = new GetChatConfigUseCase(chatConfigRepository);
+export const getWorkspaceLlmConfigUseCase = new GetWorkspaceLlmConfigUseCase(
+    tenantRepository,
+    copilotAuthRepository
+);
+export const updateWorkspaceLlmConfigUseCase = new UpdateWorkspaceLlmConfigUseCase(
+    tenantRepository,
+    copilotModelCatalogService,
+    copilotAuthRepository
+);
+export const disconnectCopilotUseCase = new DisconnectCopilotUseCase(
+    tenantRepository,
+    gitHubDeviceAuthService,
+    copilotModelCatalogService
+);
 
 // ─── Resilience & Idempotency ────────────────────────
 export const idempotencyGuard = new IdempotencyGuard(redisConnection);
@@ -285,5 +303,12 @@ export const slackWebhookController = new SlackWebhookController(
     chatConfigRepository,
     idempotencyGuard
 );
-export const copilotAuthController = new CopilotAuthController(gitHubDeviceAuthService);
+export const copilotAuthController = new CopilotAuthController(
+    gitHubDeviceAuthService,
+    disconnectCopilotUseCase
+);
 export const llmModelsController = new LLMModelsController(copilotModelCatalogService);
+export const workspaceLlmConfigController = new WorkspaceLlmConfigController(
+    getWorkspaceLlmConfigUseCase,
+    updateWorkspaceLlmConfigUseCase
+);

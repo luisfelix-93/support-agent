@@ -1,4 +1,4 @@
-import express, { type Request } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import webhookRouter from './api/webhookRouter.js';
@@ -39,7 +39,12 @@ app.use(
     })
 );
 
-import { healthChecker, copilotAuthController, llmModelsController } from './config/container.js';
+import {
+    healthChecker,
+    copilotAuthController,
+    llmModelsController,
+    workspaceLlmConfigController,
+} from './config/container.js';
 
 // ─── Health Checks ───────────────────────────────────
 // Liveness probe (rápido, sem dependências externas)
@@ -84,7 +89,18 @@ app.use('/api', agentRunRouter);
 app.use('/api', memoryRouter);
 app.use('/api', webChatRouter);
 app.use('/api', createCopilotAuthRouter(copilotAuthController));
-app.use('/api', createLlmRouter(llmModelsController));
+app.use('/api', createLlmRouter(llmModelsController, workspaceLlmConfigController));
+
+// ─── Global Error Handler ────────────────────────────
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (
+        err instanceof SyntaxError &&
+        (err as { type?: string; status?: number }).type === 'entity.parse.failed'
+    ) {
+        return res.status(400).json({ error: 'Invalid JSON payload.' });
+    }
+    return res.status(500).json({ error: 'Internal server error.' });
+});
 
 export default app;
 

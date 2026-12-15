@@ -31,6 +31,10 @@ vi.mock('../config/container.js', () => ({
     llmModelsController: {
         listCopilotModels: vi.fn(),
     },
+    workspaceLlmConfigController: {
+        getConfig: vi.fn(),
+        updateConfig: vi.fn(),
+    },
     queueWorker: { stop: vi.fn() },
     memoryPromotionWorker: { stop: vi.fn() },
     redisConnection: { quit: vi.fn() },
