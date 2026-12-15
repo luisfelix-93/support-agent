@@ -46,16 +46,21 @@ describe('TenantRepository', () => {
     });
 
     describe('save', () => {
-        it('deve criptografar mcpConfig.apiKey usando contexto "mcp" ao salvar', async () => {
+        it('deve criptografar mcpConfig.apiKey usando contexto "mcp" e llmConfig.apiKey usando contexto "llm" ao salvar', async () => {
             await repository.save(dummyTenant);
 
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-llm-secret', 'llm');
             expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('mcp-secret-12345678', 'mcp');
             expect(mockCollection.updateOne).toHaveBeenCalledWith(
                 { workspaceId: 'ws-acme' },
                 {
                     $set: {
                         workspaceId: 'ws-acme',
-                        llmConfig: dummyTenant.llmConfig,
+                        llmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o',
+                            apiKey: 'enc:llm:sk-llm-secret',
+                        },
                         mcpConfig: {
                             url: 'https://mcp.acme.com',
                             apiKey: 'enc:mcp:mcp-secret-12345678',
@@ -79,7 +84,7 @@ describe('TenantRepository', () => {
         it('deve salvar apiKey vazia sem chamar encrypt se apiKey não for informada', async () => {
             const tenantWithoutApiKey = new Tenant(
                 'ws-no-mcp',
-                dummyTenant.llmConfig,
+                { provider: 'github-copilot', model: 'gpt-4o' },
                 { url: 'https://mcp.acme.com', apiKey: '' },
                 true
             );
@@ -91,12 +96,109 @@ describe('TenantRepository', () => {
                 { workspaceId: 'ws-no-mcp' },
                 expect.objectContaining({
                     $set: expect.objectContaining({
+                        llmConfig: {
+                            provider: 'github-copilot',
+                            model: 'gpt-4o',
+                        },
                         mcpConfig: {
                             url: 'https://mcp.acme.com',
                             apiKey: '',
                         },
                     }),
                 }),
+                { upsert: true }
+            );
+        });
+
+        it('deve criptografar fallbackLlmConfig com contexto "llm" quando definido e preservar apiKey vazia sem encrypt', async () => {
+            const tenantWithFallback = new Tenant(
+                'ws-fallback',
+                { provider: 'github-copilot', model: 'gpt-4o' },
+                { url: 'https://mcp.acme.com', apiKey: '' },
+                true,
+                undefined,
+                { provider: 'openai', apiKey: 'sk-fallback-key', model: 'gpt-4o-mini' }
+            );
+
+            await repository.save(tenantWithFallback);
+
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledTimes(1);
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-fallback-key', 'llm');
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-fallback' },
+                {
+                    $set: expect.objectContaining({
+                        llmConfig: {
+                            provider: 'github-copilot',
+                            model: 'gpt-4o',
+                        },
+                        fallbackLlmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o-mini',
+                            apiKey: 'enc:llm:sk-fallback-key',
+                        },
+                    }),
+                },
+                { upsert: true }
+            );
+        });
+
+        it('deve criptografar llmConfig.apiKey e fallbackLlmConfig.apiKey com contexto "llm" quando ambos definidos', async () => {
+            const tenantWithBothKeys = new Tenant(
+                'ws-both-llm',
+                { provider: 'openai', apiKey: 'sk-primary-key', model: 'gpt-4o' },
+                { url: 'https://mcp.acme.com', apiKey: '' },
+                true,
+                undefined,
+                { provider: 'anthropic', apiKey: 'sk-backup-key', model: 'claude-3-5-sonnet' }
+            );
+
+            await repository.save(tenantWithBothKeys);
+
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-primary-key', 'llm');
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-backup-key', 'llm');
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-both-llm' },
+                {
+                    $set: expect.objectContaining({
+                        llmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o',
+                            apiKey: 'enc:llm:sk-primary-key',
+                        },
+                        fallbackLlmConfig: {
+                            provider: 'anthropic',
+                            model: 'claude-3-5-sonnet',
+                            apiKey: 'enc:llm:sk-backup-key',
+                        },
+                    }),
+                },
+                { upsert: true }
+            );
+        });
+
+        it('não deve chamar encrypt quando llmConfig.apiKey for string vazia', async () => {
+            const tenantEmptyLlmKey = new Tenant(
+                'ws-empty-llm-key',
+                { provider: 'openai', apiKey: '', model: 'gpt-4o' },
+                { url: 'https://mcp.acme.com', apiKey: '' },
+                true
+            );
+
+            await repository.save(tenantEmptyLlmKey);
+
+            expect(mockEncryptionService.encrypt).not.toHaveBeenCalled();
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-empty-llm-key' },
+                {
+                    $set: expect.objectContaining({
+                        llmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o',
+                            apiKey: '',
+                        },
+                    }),
+                },
                 { upsert: true }
             );
         });
@@ -225,6 +327,93 @@ describe('TenantRepository', () => {
 
             expect(mockEncryptionService.decrypt).not.toHaveBeenCalled();
             expect(result?.mcpConfig.apiKey).toBe('plaintext-unencrypted-key');
+            expect(result?.llmConfig.apiKey).toBe('sk-llm-secret');
+        });
+
+        it('deve descriptografar llmConfig.apiKey e fallbackLlmConfig.apiKey usando contexto "llm"', async () => {
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-llm-enc',
+                llmConfig: {
+                    provider: 'openai',
+                    model: 'gpt-4o',
+                    apiKey: 'iv:tag:secret-llm-key',
+                },
+                fallbackLlmConfig: {
+                    provider: 'anthropic',
+                    model: 'claude-3-5-sonnet',
+                    apiKey: 'iv:tag:secret-fallback-key',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceId('ws-llm-enc');
+
+            expect(mockEncryptionService.decrypt).toHaveBeenCalledWith('iv:tag:secret-llm-key', 'llm');
+            expect(mockEncryptionService.decrypt).toHaveBeenCalledWith('iv:tag:secret-fallback-key', 'llm');
+            expect(result?.llmConfig).toEqual({
+                provider: 'openai',
+                model: 'gpt-4o',
+                apiKey: 'secret-llm-key',
+            });
+            expect(result?.fallbackLlmConfig).toEqual({
+                provider: 'anthropic',
+                model: 'claude-3-5-sonnet',
+                apiKey: 'secret-fallback-key',
+            });
+        });
+
+        it('deve manter llmConfig.apiKey e fallbackLlmConfig.apiKey em texto plano para retrocompatibilidade sem chamar decrypt', async () => {
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-llm-plain',
+                llmConfig: {
+                    provider: 'openai',
+                    model: 'gpt-4o',
+                    apiKey: 'plain-primary-key',
+                },
+                fallbackLlmConfig: {
+                    provider: 'deepseek',
+                    model: 'deepseek-chat',
+                    apiKey: 'plain-fallback-key',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceId('ws-llm-plain');
+
+            expect(mockEncryptionService.decrypt).not.toHaveBeenCalled();
+            expect(result?.llmConfig.apiKey).toBe('plain-primary-key');
+            expect(result?.fallbackLlmConfig?.apiKey).toBe('plain-fallback-key');
+        });
+
+        it('deve retornar valor original se decryptSecret falhar em chave malformada de 3 partes', async () => {
+            vi.mocked(mockEncryptionService.decrypt).mockImplementationOnce(() => {
+                throw new Error('decrypt failed');
+            });
+
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-bad-cipher',
+                llmConfig: {
+                    provider: 'openai',
+                    apiKey: 'bad:cipher:value',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceId('ws-bad-cipher');
+
+            expect(result?.llmConfig.apiKey).toBe('bad:cipher:value');
         });
     });
 
@@ -305,6 +494,193 @@ describe('TenantRepository', () => {
             const result = await repository.findByWorkspaceIdSafe('ws-acme');
 
             expect(result?.mcpConfig.apiKey).toBe('');
+            expect(result?.llmConfig.apiKey).toBe('***...cret');
+        });
+
+        it('deve mascarar llmConfig.apiKey e fallbackLlmConfig.apiKey mantendo undefined quando ausente', async () => {
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-safe-llm',
+                llmConfig: {
+                    provider: 'github-copilot',
+                    model: 'gpt-4o',
+                },
+                fallbackLlmConfig: {
+                    provider: 'openai',
+                    model: 'gpt-4o-mini',
+                    apiKey: 'iv:tag:sk-fallback-9876',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceIdSafe('ws-safe-llm');
+
+            expect(result?.llmConfig).toEqual({
+                provider: 'github-copilot',
+                model: 'gpt-4o',
+            });
+            expect(result?.llmConfig.apiKey).toBeUndefined();
+            expect(result?.fallbackLlmConfig).toEqual({
+                provider: 'openai',
+                model: 'gpt-4o-mini',
+                apiKey: '***...9876',
+            });
+        });
+
+        it('deve mascarar llmConfig.apiKey e fallbackLlmConfig.apiKey com <= 4 caracteres como ****', async () => {
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-safe-short',
+                llmConfig: {
+                    provider: 'openai',
+                    apiKey: 'iv:tag:abcd',
+                },
+                fallbackLlmConfig: {
+                    provider: 'anthropic',
+                    apiKey: 'iv:tag:xy',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceIdSafe('ws-safe-short');
+
+            expect(result?.llmConfig.apiKey).toBe('****');
+            expect(result?.fallbackLlmConfig?.apiKey).toBe('****');
+        });
+
+        it('deve retornar string vazia para apiKey vazia e undefined quando ausente em llmConfig e fallbackLlmConfig', async () => {
+            mockCollection.findOne.mockResolvedValue({
+                workspaceId: 'ws-safe-empty',
+                llmConfig: {
+                    provider: 'openai',
+                    apiKey: '',
+                },
+                fallbackLlmConfig: {
+                    provider: 'github-copilot',
+                    model: 'gpt-4o',
+                },
+                mcpConfig: {
+                    url: 'https://mcp.acme.com',
+                    apiKey: '',
+                },
+                isActive: true,
+            });
+
+            const result = await repository.findByWorkspaceIdSafe('ws-safe-empty');
+
+            expect(result?.llmConfig.apiKey).toBe('');
+            expect(result?.fallbackLlmConfig).toEqual({
+                provider: 'github-copilot',
+                model: 'gpt-4o',
+            });
+            expect(result?.fallbackLlmConfig?.apiKey).toBeUndefined();
+        });
+    });
+
+    describe('updateLlmConfig', () => {
+        it('deve atualizar llmConfig e fallbackLlmConfig criptografados no contexto "llm" sem upsert e sem tocar mcpConfig/mcpServers', async () => {
+            mockCollection.updateOne.mockResolvedValue({ matchedCount: 1 });
+
+            const updated = await repository.updateLlmConfig(
+                'ws-acme',
+                { provider: 'openai', apiKey: 'sk-main-key', model: 'gpt-4o' },
+                { provider: 'anthropic', apiKey: 'sk-prev-key', model: 'claude-3-5-sonnet' }
+            );
+
+            expect(updated).toBe(true);
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-main-key', 'llm');
+            expect(mockEncryptionService.encrypt).toHaveBeenCalledWith('sk-prev-key', 'llm');
+            expect(mockCollection.updateOne).toHaveBeenCalledTimes(1);
+            expect(mockCollection.updateOne.mock.calls[0]).toHaveLength(2);
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-acme' },
+                {
+                    $set: {
+                        llmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o',
+                            apiKey: 'enc:llm:sk-main-key',
+                        },
+                        fallbackLlmConfig: {
+                            provider: 'anthropic',
+                            model: 'claude-3-5-sonnet',
+                            apiKey: 'enc:llm:sk-prev-key',
+                        },
+                    },
+                }
+            );
+            const [, updateDoc] = mockCollection.updateOne.mock.calls[0];
+            expect(updateDoc.$set).not.toHaveProperty('mcpConfig');
+            expect(updateDoc.$set).not.toHaveProperty('mcpServers');
+            expect(updateDoc).not.toHaveProperty('$unset');
+        });
+
+        it('deve remover fallbackLlmConfig com $unset quando fallbackLlmConfig for null', async () => {
+            mockCollection.updateOne.mockResolvedValue({ matchedCount: 1 });
+
+            const updated = await repository.updateLlmConfig(
+                'ws-acme',
+                { provider: 'openai', apiKey: 'sk-new-key', model: 'gpt-4o' },
+                null
+            );
+
+            expect(updated).toBe(true);
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-acme' },
+                {
+                    $set: {
+                        llmConfig: {
+                            provider: 'openai',
+                            model: 'gpt-4o',
+                            apiKey: 'enc:llm:sk-new-key',
+                        },
+                    },
+                    $unset: { fallbackLlmConfig: '' },
+                }
+            );
+        });
+
+        it('não deve incluir fallbackLlmConfig nem $unset quando parâmetro for undefined', async () => {
+            mockCollection.updateOne.mockResolvedValue({ matchedCount: 1 });
+
+            const updated = await repository.updateLlmConfig(
+                'ws-acme',
+                { provider: 'google', apiKey: 'ai-key', model: 'gemini-2.5-flash' }
+            );
+
+            expect(updated).toBe(true);
+            expect(mockCollection.updateOne).toHaveBeenCalledWith(
+                { workspaceId: 'ws-acme' },
+                {
+                    $set: {
+                        llmConfig: {
+                            provider: 'google',
+                            model: 'gemini-2.5-flash',
+                            apiKey: 'enc:llm:ai-key',
+                        },
+                    },
+                }
+            );
+            const [, updateDoc] = mockCollection.updateOne.mock.calls[0];
+            expect(updateDoc.$set).not.toHaveProperty('fallbackLlmConfig');
+            expect(updateDoc).not.toHaveProperty('$unset');
+        });
+
+        it('deve retornar false quando matchedCount for 0', async () => {
+            mockCollection.updateOne.mockResolvedValue({ matchedCount: 0 });
+
+            const updated = await repository.updateLlmConfig(
+                'ws-missing',
+                { provider: 'google', apiKey: 'ai-key', model: 'gemini-2.5-flash' }
+            );
+
+            expect(updated).toBe(false);
         });
     });
 });

@@ -2,15 +2,83 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     CopilotModelCatalogService,
     CopilotUpstreamError,
+    isEligibleCopilotModel,
+    type CopilotModelCacheClient,
+    type CopilotModelSummary,
 } from './CopilotModelCatalogService.js';
 import {
     CopilotNotConnectedError,
     type ICopilotTokenProvider,
 } from './CopilotTokenService.js';
 
+function makeEligibleModel(overrides: Partial<CopilotModelSummary> = {}): CopilotModelSummary {
+    return {
+        id: 'gpt-4o',
+        name: 'GPT-4o',
+        vendor: 'openai',
+        modelPickerEnabled: true,
+        capabilities: {
+            type: 'chat',
+            supports: { tool_calls: true },
+        },
+        ...overrides,
+    };
+}
+
+function createRedisMock(): CopilotModelCacheClient {
+    return {
+        get: vi.fn().mockResolvedValue(null),
+        set: vi.fn().mockResolvedValue('OK'),
+        del: vi.fn().mockResolvedValue(1),
+    };
+}
+
+describe('isEligibleCopilotModel', () => {
+    it('deve retornar true quando capabilities.type === "chat" e capabilities.supports.tool_calls === true', () => {
+        expect(isEligibleCopilotModel(makeEligibleModel())).toBe(true);
+        expect(
+            isEligibleCopilotModel({
+                id: 'claude-3.5-sonnet',
+                name: 'Claude 3.5 Sonnet',
+                capabilities: {
+                    type: 'chat',
+                    family: 'claude',
+                    supports: { tool_calls: true, streaming: true },
+                },
+            })
+        ).toBe(true);
+    });
+
+    it.each<{ label: string; capabilities: unknown }>([
+        { label: 'capabilities ausente', capabilities: undefined },
+        { label: 'capabilities nulo', capabilities: null },
+        { label: 'capabilities como array', capabilities: [] },
+        { label: 'type igual a "embeddings"', capabilities: { type: 'embeddings', supports: { tool_calls: true } } },
+        { label: 'type igual a "completion"', capabilities: { type: 'completion', supports: { tool_calls: true } } },
+        { label: 'type ausente', capabilities: { supports: { tool_calls: true } } },
+        { label: 'supports ausente', capabilities: { type: 'chat' } },
+        { label: 'supports nulo', capabilities: { type: 'chat', supports: null } },
+        { label: 'supports como array', capabilities: { type: 'chat', supports: [] } },
+        { label: 'tool_calls false', capabilities: { type: 'chat', supports: { tool_calls: false } } },
+        { label: 'tool_calls ausente', capabilities: { type: 'chat', supports: {} } },
+        { label: 'tool_calls string "true"', capabilities: { type: 'chat', supports: { tool_calls: 'true' } } },
+        { label: 'tool_calls numérico 1', capabilities: { type: 'chat', supports: { tool_calls: 1 } } },
+    ])('deve retornar false quando $label', ({ capabilities }) => {
+        const model = {
+            id: 'test-model',
+            name: 'Test Model',
+            capabilities: capabilities as Record<string, unknown>,
+        };
+
+        expect(isEligibleCopilotModel(model)).toBe(false);
+    });
+});
+
 describe('CopilotModelCatalogService', () => {
     let tokenServiceMock: ICopilotTokenProvider;
+    let redisMock: CopilotModelCacheClient;
     let catalogService: CopilotModelCatalogService;
+    let catalogServiceWithRedis: CopilotModelCatalogService;
     let fetchMock: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
@@ -23,10 +91,12 @@ describe('CopilotModelCatalogService', () => {
             invalidateToken: vi.fn().mockResolvedValue(undefined),
         };
 
+        redisMock = createRedisMock();
         fetchMock = vi.fn();
         vi.stubGlobal('fetch', fetchMock);
 
         catalogService = new CopilotModelCatalogService(tokenServiceMock);
+        catalogServiceWithRedis = new CopilotModelCatalogService(tokenServiceMock, redisMock);
     });
 
     afterEach(() => {
@@ -34,95 +104,342 @@ describe('CopilotModelCatalogService', () => {
         vi.restoreAllMocks();
     });
 
-    it('deve consultar /models com headers corretos e normalizar payload em data', async () => {
-        fetchMock.mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            json: async () => ({
-                data: [
-                    {
-                        id: 'gpt-4o',
-                        name: 'GPT-4o',
-                        vendor: 'openai',
-                        model_picker_enabled: true,
-                        capabilities: { supports: { tool_calls: true } },
-                    },
-                    {
-                        id: 'claude-3.5-sonnet',
-                        vendor: 'anthropic',
-                        modelPickerEnabled: false,
-                    },
-                    {
-                        id: '',
-                        name: 'Invalid',
-                    },
-                ],
-            }),
-        });
+    describe('listModels', () => {
+        it('deve consultar /models com headers corretos, normalizar data e retornar apenas modelos elegíveis', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'claude-3.5-sonnet',
+                            vendor: 'anthropic',
+                            modelPickerEnabled: false,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'no-capabilities-model',
+                            name: 'No Caps',
+                        },
+                        {
+                            id: 'text-embedding-3-small',
+                            name: 'Embedding',
+                            capabilities: { type: 'embeddings', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'o1-preview',
+                            name: 'o1-preview',
+                            capabilities: { type: 'chat', supports: { tool_calls: false } },
+                        },
+                        {
+                            id: '',
+                            name: 'Invalid',
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
 
-        const models = await catalogService.listModels('ws-1');
+            const models = await catalogService.listModels('ws-1');
 
-        expect(tokenServiceMock.getCopilotToken).toHaveBeenCalledWith('ws-1');
-        expect(fetchMock).toHaveBeenCalledWith(
-            'https://api.individual.githubcopilot.com/models',
-            expect.objectContaining({
-                method: 'GET',
-                headers: {
-                    Authorization: 'Bearer copilot-token-xyz',
-                    Accept: 'application/json',
-                    'Copilot-Integration-Id': 'vscode-chat',
-                    'Editor-Version': 'vscode/1.96.0',
-                    'Editor-Plugin-Version': 'copilot-chat/0.24.0',
+            expect(tokenServiceMock.getCopilotToken).toHaveBeenCalledWith('ws-1');
+            expect(fetchMock).toHaveBeenCalledWith(
+                'https://api.individual.githubcopilot.com/models',
+                expect.objectContaining({
+                    method: 'GET',
+                    headers: {
+                        Authorization: 'Bearer copilot-token-xyz',
+                        Accept: 'application/json',
+                        'Copilot-Integration-Id': 'vscode-chat',
+                        'Editor-Version': 'vscode/1.96.0',
+                        'Editor-Plugin-Version': 'copilot-chat/0.24.0',
+                    },
+                    signal: expect.any(AbortSignal),
+                })
+            );
+
+            expect(models).toEqual([
+                makeEligibleModel(),
+                {
+                    id: 'claude-3.5-sonnet',
+                    name: 'claude-3.5-sonnet',
+                    vendor: 'anthropic',
+                    modelPickerEnabled: false,
+                    capabilities: { type: 'chat', supports: { tool_calls: true } },
                 },
-                signal: expect.any(AbortSignal),
-            })
-        );
-
-        expect(models).toEqual([
-            {
-                id: 'gpt-4o',
-                name: 'GPT-4o',
-                vendor: 'openai',
-                modelPickerEnabled: true,
-                capabilities: { supports: { tool_calls: true } },
-            },
-            {
-                id: 'claude-3.5-sonnet',
-                name: 'claude-3.5-sonnet',
-                vendor: 'anthropic',
-                modelPickerEnabled: false,
-            },
-        ]);
-    });
-
-    it('deve aceitar payload com propriedade models quando data não existir', async () => {
-        fetchMock.mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            json: async () => ({
-                models: [{ id: 'o3-mini', name: 'o3-mini' }],
-            }),
+            ]);
         });
 
-        const models = await catalogService.listModels('ws-1');
-        expect(models).toEqual([{ id: 'o3-mini', name: 'o3-mini' }]);
-    });
+        it('deve aceitar payload com propriedade models quando data não existir e retornar apenas elegíveis', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    models: [
+                        {
+                            id: 'o3-mini',
+                            name: 'o3-mini',
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'text-embedding-ada-002',
+                            name: 'Ada',
+                            capabilities: { type: 'embeddings', supports: { tool_calls: false } },
+                        },
+                    ],
+                }),
+            });
 
-    it('deve lançar CopilotUpstreamError quando endpoint /models retornar HTTP não-OK', async () => {
-        fetchMock.mockResolvedValueOnce({
-            ok: false,
-            status: 503,
+            const models = await catalogService.listModels('ws-1');
+            expect(models).toEqual([
+                {
+                    id: 'o3-mini',
+                    name: 'o3-mini',
+                    capabilities: { type: 'chat', supports: { tool_calls: true } },
+                },
+            ]);
         });
 
-        await expect(catalogService.listModels('ws-1')).rejects.toThrow(CopilotUpstreamError);
+        it('deve retornar modelos elegíveis do cache Redis em cache hit sem chamar fetch', async () => {
+            const eligible = makeEligibleModel();
+            const ineligibleCached: CopilotModelSummary = {
+                id: 'text-embedding-3-small',
+                name: 'Embedding',
+                capabilities: { type: 'embeddings', supports: { tool_calls: false } },
+            };
+
+            vi.mocked(redisMock.get).mockResolvedValueOnce(
+                JSON.stringify([eligible, ineligibleCached])
+            );
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(tokenServiceMock.getCopilotToken).toHaveBeenCalledWith('ws-1');
+            expect(redisMock.get).toHaveBeenCalledWith('copilot:models:ws-1');
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(redisMock.set).not.toHaveBeenCalled();
+            expect(models).toEqual([eligible]);
+        });
+
+        it('deve consultar upstream, filtrar e gravar no Redis com TTL de 60s em cache miss', async () => {
+            const expectedModel = makeEligibleModel();
+            vi.mocked(redisMock.get).mockResolvedValueOnce(null);
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'o1-mini',
+                            name: 'o1-mini',
+                            capabilities: { type: 'chat', supports: { tool_calls: false } },
+                        },
+                    ],
+                }),
+            });
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(redisMock.get).toHaveBeenCalledWith('copilot:models:ws-1');
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(redisMock.set).toHaveBeenCalledWith(
+                'copilot:models:ws-1',
+                JSON.stringify([expectedModel]),
+                'EX',
+                60
+            );
+            expect(models).toEqual([expectedModel]);
+        });
+
+        it.each<{ label: string; cachedValue: string }>([
+            { label: 'JSON inválido', cachedValue: '{not-valid-json' },
+            { label: 'JSON não-array', cachedValue: JSON.stringify({ id: 'gpt-4o' }) },
+            { label: 'array com item inválido', cachedValue: JSON.stringify([{ id: '', name: 'GPT-4o' }]) },
+        ])('deve fazer fallback gracioso para fetch quando cache Redis contiver $label', async ({ cachedValue }) => {
+            const expectedModel = makeEligibleModel();
+            vi.mocked(redisMock.get).mockResolvedValueOnce(cachedValue);
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(redisMock.set).toHaveBeenCalledWith(
+                'copilot:models:ws-1',
+                JSON.stringify([expectedModel]),
+                'EX',
+                60
+            );
+            expect(models).toEqual([expectedModel]);
+        });
+
+        it('deve fazer fallback gracioso para fetch quando redis.get rejeitar', async () => {
+            const expectedModel = makeEligibleModel();
+            vi.mocked(redisMock.get).mockRejectedValueOnce(new Error('Redis read failure'));
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(models).toEqual([expectedModel]);
+        });
+
+        it('deve retornar modelos normalmente mesmo quando redis.set rejeitar', async () => {
+            const expectedModel = makeEligibleModel();
+            vi.mocked(redisMock.get).mockResolvedValueOnce(null);
+            vi.mocked(redisMock.set).mockRejectedValueOnce(new Error('Redis write failure'));
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(redisMock.set).toHaveBeenCalledTimes(1);
+            expect(models).toEqual([expectedModel]);
+        });
+
+        it('deve propagar CopilotNotConnectedError mesmo com cache Redis populado, sem chamar redis.get nem fetch', async () => {
+            vi.mocked(tokenServiceMock.getCopilotToken).mockRejectedValueOnce(
+                new CopilotNotConnectedError('Not connected')
+            );
+            vi.mocked(redisMock.get).mockResolvedValueOnce(JSON.stringify([makeEligibleModel()]));
+
+            await expect(catalogServiceWithRedis.listModels('ws-1')).rejects.toThrow(
+                CopilotNotConnectedError
+            );
+            expect(redisMock.get).not.toHaveBeenCalled();
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('deve lançar CopilotUpstreamError quando endpoint /models retornar HTTP não-OK sem gravar no Redis', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: false,
+                status: 503,
+            });
+
+            await expect(catalogServiceWithRedis.listModels('ws-1')).rejects.toThrow(
+                CopilotUpstreamError
+            );
+            expect(redisMock.set).not.toHaveBeenCalled();
+        });
+
+        it('deve lançar CopilotUpstreamError quando endpoint /models retornar JSON inválido sem gravar no Redis', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => {
+                    throw new SyntaxError('Unexpected token');
+                },
+            });
+
+            await expect(catalogServiceWithRedis.listModels('ws-1')).rejects.toThrow(
+                CopilotUpstreamError
+            );
+            expect(redisMock.set).not.toHaveBeenCalled();
+        });
+
+        it('deve rejeitar apiEndpoint não confiável com CopilotUpstreamError sem chamar fetch', async () => {
+            vi.mocked(tokenServiceMock.getCopilotToken).mockResolvedValueOnce({
+                token: 'copilot-token-xyz',
+                apiEndpoint: 'http://169.254.169.254/latest',
+                expiresAt: 9999999999,
+            });
+
+            await expect(catalogService.listModels('ws-1')).rejects.toThrow(CopilotUpstreamError);
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('deve sanitizar propriedades extras e __proto__ ao ler modelos do cache Redis', async () => {
+            const poisonedJson =
+                '[{"id":"gpt-4o","name":"GPT-4o","extra":"ignored","capabilities":{"type":"chat","supports":{"tool_calls":true},"__proto__":{"polluted":true}}}]';
+            vi.mocked(redisMock.get).mockResolvedValueOnce(poisonedJson);
+
+            const models = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(models).toEqual([
+                {
+                    id: 'gpt-4o',
+                    name: 'GPT-4o',
+                    capabilities: { type: 'chat', supports: { tool_calls: true } },
+                },
+            ]);
+            expect(Object.prototype.hasOwnProperty.call(models[0], 'extra')).toBe(false);
+        });
     });
 
-    it('deve propagar CopilotNotConnectedError quando workspace não estiver conectado', async () => {
-        vi.mocked(tokenServiceMock.getCopilotToken).mockRejectedValueOnce(
-            new CopilotNotConnectedError('Not connected')
-        );
+    describe('invalidateCache', () => {
+        it('deve remover a chave copilot:models:{workspaceId} no Redis', async () => {
+            await catalogServiceWithRedis.invalidateCache('ws-1');
 
-        await expect(catalogService.listModels('ws-1')).rejects.toThrow(CopilotNotConnectedError);
-        expect(fetchMock).not.toHaveBeenCalled();
+            expect(redisMock.del).toHaveBeenCalledWith('copilot:models:ws-1');
+        });
+
+        it('não deve falhar quando Redis não tiver sido injetado', async () => {
+            await expect(catalogService.invalidateCache('ws-1')).resolves.toBeUndefined();
+        });
+
+        it('não deve falhar quando redis.del rejeitar', async () => {
+            vi.mocked(redisMock.del).mockRejectedValueOnce(new Error('Redis delete failure'));
+
+            await expect(catalogServiceWithRedis.invalidateCache('ws-1')).resolves.toBeUndefined();
+            expect(redisMock.del).toHaveBeenCalledWith('copilot:models:ws-1');
+        });
     });
 });

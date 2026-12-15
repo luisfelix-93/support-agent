@@ -1,12 +1,23 @@
 import type { Request, Response } from 'express';
 import type { GitHubDeviceAuthService } from '../infrastructure/llm/GitHubDeviceAuthService.js';
 import { logger } from '../config/logger.js';
+import {
+    CopilotDisconnectConflictError,
+    type DisconnectCopilotUseCase,
+} from '../usecases/DisconnectCopilotUseCase.js';
+import {
+    InvalidWorkspaceLlmConfigError,
+    WorkspaceNotFoundError,
+} from '../usecases/GetWorkspaceLlmConfigUseCase.js';
 
 const log = logger.child({ module: 'CopilotAuthController' });
 const HEARTBEAT_INTERVAL_MS = 15_000;
 
 export class CopilotAuthController {
-    constructor(private readonly deviceAuthService: GitHubDeviceAuthService) {}
+    constructor(
+        private readonly deviceAuthService: GitHubDeviceAuthService,
+        private readonly disconnectCopilotUseCase?: Pick<DisconnectCopilotUseCase, 'execute'>
+    ) {}
 
     async startDeviceFlow(req: Request, res: Response): Promise<Response> {
         const workspaceId = this.extractStringParam(req.params?.workspaceId);
@@ -175,9 +186,24 @@ export class CopilotAuthController {
         }
 
         try {
+            if (this.disconnectCopilotUseCase) {
+                const result = await this.disconnectCopilotUseCase.execute(workspaceId);
+                return res.status(200).json(result);
+            }
+
             await this.deviceAuthService.disconnect(workspaceId);
             return res.status(200).json({ status: 'disconnected', workspaceId });
         } catch (error) {
+            if (error instanceof CopilotDisconnectConflictError) {
+                return res.status(409).json({ error: error.message });
+            }
+            if (error instanceof InvalidWorkspaceLlmConfigError) {
+                return res.status(400).json({ error: error.message });
+            }
+            if (error instanceof WorkspaceNotFoundError) {
+                return res.status(404).json({ error: error.message });
+            }
+
             log.error({ err: error, workspaceId }, 'Erro ao desconectar GitHub Copilot.');
             return res.status(500).json({ error: 'Failed to disconnect GitHub Copilot.' });
         }

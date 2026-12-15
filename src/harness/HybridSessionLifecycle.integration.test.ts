@@ -84,6 +84,7 @@ describe('Hybrid Session Lifecycle E2E Integration Test', () => {
         tenantRepo = {
             findByWorkspaceId: vi.fn().mockResolvedValue(fakeTenant),
             save: vi.fn().mockResolvedValue(undefined),
+            updateLlmConfig: vi.fn().mockResolvedValue(true),
         };
 
         const chatContexts = new Map<string, ChatContext>();

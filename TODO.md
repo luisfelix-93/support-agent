@@ -1,139 +1,108 @@
-# TODO — Fase 13 (Roadmap 6.5): Separação Execução vs. Resolução (`AgentHarness`)
+# TODO — API Unificada de Configuração LLM por Workspace (`github-copilot` & BYOK)
 
-> Checklist operacional de implementação para a refatoração arquitetural do `AgentHarness` (separação entre execução técnica e resolução de domínio).  
+> Checklist operacional de implementação para consulta e atualização dinâmica da configuração LLM do workspace (`GET` / `PATCH /api/llm/:workspaceId/config`), elegibilidade estrita de modelos GitHub Copilot (`capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true`), preservação criptografada de `fallbackLlmConfig` com fallback automático na desconexão e controle RBAC `Role.ADMIN`.  
 > Marque `[x]` conforme cada item for concluído.  
-> Roadmap estratégico: [roadmap.md](roadmap.md) | Roadmap técnico: [docs/roadmap.md](docs/roadmap.md)  
-> **Branch intermediária:** `feature/harness-separation` (PRs nesta branch executam apenas a suíte de testes no CI)  
-> **Fase anterior:** Fase 12 — Webhook e Polling para Chat na Plataforma Web (Concluída ✅)
+> Plano técnico detalhado: [docs/workspace-llm-config.md](docs/workspace-llm-config.md) | Documentação da API: [docs/api.md](docs/api.md)  
+> **Branch de desenvolvimento:** `feat/workspace-llm-config` (base: `dev`)  
+> **Fase anterior:** Fase 13 (Roadmap 6.5) — Separação Execução vs. Resolução (`AgentHarness`) (Concluída ✅)
 
 ---
 
-## Fase 1 — Limpeza Incremental de Fronteiras (`feature/harness-phase-1-boundaries`)
+## Fase 1 — Domínio e Persistência Segura
 
-**Branch:** `feature/harness-phase-1-boundaries` (base: `feature/harness-separation`)  
 **Status:** Concluída ✅
 
-### Sub-Fase 1A: Limpeza de `IAgentHarness`, `AgentDefinition` e `AbortSignal`
-- [x] Atualizar `AgentRunStatus` em `src/domain/AgentRun.ts` para incluir `'cancelled' | 'timeout'`
-- [x] Remover `EvidenceLedger` e `playbookIds` de `src/domain/ports/IAgentHarness.ts` e introduzir `AgentDefinition`, `signal?: AbortSignal` e `metadata?: Record<string, unknown>`
-- [x] Atualizar `src/harness/AgentHarness.ts` para resolver `input.agent` (`AgentDefinition`), tratar `AbortSignal` (`cancelled`) e distinguir `timeout` sem `gracefulDrainExecuted`
-- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.ts` para passar `agent: AgentDefinition` ao `harness.run(...)`
-- [x] Atualizar/adicionar testes unitários em `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/AgentHarness.test.ts`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - limpar contrato IAgentHarness, introduzir AgentDefinition e suporte a AbortSignal`)
+### T1.1: Contratos de Domínio (`LLMConfig`, `Tenant`, `ITenantRepository`)
+- [x] Exportar `VALID_LLM_PROVIDERS` e type guard `isValidLLMProvider` em `src/domain/LLMConfig.ts`
+- [x] Adicionar propriedade opcional `fallbackLlmConfig?: LLMConfig` em `src/domain/Tenant.ts`
+- [x] Adicionar `updateLlmConfig(workspaceId: string, llmConfig: LLMConfig, fallbackLlmConfig?: LLMConfig | null): Promise<boolean>` em `src/domain/ports/ITenantRepository.ts`
+- [x] Validar `npm run build` sem erros de tipo
 
-### Sub-Fase 1B: Extração de `getToolTargetKey` para estratégia injetável
-- [x] Criar `src/domain/ports/IToolDeduplicationStrategy.ts`
-- [x] Criar `src/harness/DefaultToolDeduplicationStrategy.ts` (sem chaves hardcoded de domínio/infra)
-- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.ts` movendo as heurísticas de `getToolTargetKey`
-- [x] Atualizar `src/harness/AgentHarness.ts` e `src/config/container.ts` para injetar `IToolDeduplicationStrategy`
-- [x] Criar `src/domain/workflows/InfrastructureToolDeduplicationStrategy.test.ts` e atualizar `src/harness/AgentHarness.test.ts`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - extrair getToolTargetKey para estrategia injetavel de deduplicacao de ferramentas`)
-
-### Sub-Fase 1C: Movimentação de `InvestigationEngine` para `src/domain/workflows/`
-- [x] Mover `src/harness/InvestigationEngine.ts` e `src/harness/InvestigationEngine.test.ts` para `src/domain/workflows/`
-- [x] Atualizar imports em `src/config/container.ts`, `src/usecases/ProcessAgentResponseUseCase.ts` e suítes de teste
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - mover InvestigationEngine de src/harness para src/domain/workflows`)
-
-### Sub-Fase 1D: Teste Arquitetural de Fronteira & Fechamento da Fase 1
-- [x] Criar `src/harness/HarnessBoundary.test.ts` garantindo ausência de imports de `workflows/`, `InvestigationEngine`, `PlaybookRegistry` e `EvidenceLedger` em `src/harness/` e `IAgentHarness.ts`
-- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - adicionar teste arquitetural de fronteira do AgentHarness e concluir Fase 1`)
+### T1.2: Criptografia, Mascaramento e `updateLlmConfig` no `TenantRepository`
+- [x] Implementar criptografia/descriptografia AES-256-GCM (contexto HKDF `'llm'`) para `llmConfig.apiKey` e `fallbackLlmConfig.apiKey` em `src/repositories/TenantRepository.ts`, mantendo retrocompatibilidade para chaves legadas em texto plano
+- [x] Mascarar `llmConfig.apiKey` e `fallbackLlmConfig.apiKey` em `findByWorkspaceIdSafe`
+- [x] Implementar `updateLlmConfig` atômico via `$set`/`$unset` preservando `mcpConfig` e `mcpServers`
+- [x] Atualizar/adicionar testes unitários em `src/repositories/TenantRepository.test.ts` e validar `npx vitest run src/repositories/TenantRepository.test.ts`
 
 ---
 
-## Fase 2 — Extração da Camada `AgentOrchestration` (`feature/harness-phase-2-orchestration`)
+## Fase 2 — Catálogo Elegível do Copilot (`P0`)
 
-**Branch:** `feature/harness-phase-2-orchestration` (base: `feature/harness-separation`)  
-**Depende de:** Fase 1  
+**Depende de:** Nenhuma (paralelizável com Fase 1)  
 **Status:** Concluída ✅
 
-### Sub-Fase 2A: Camada `src/orchestration/` (`IAgentOrchestrator`, `MemoryContextCoordinator` e `AgentOrchestrator`)
-- [x] Criar `src/domain/ports/IAgentOrchestrator.ts` com `AgentOrchestrationInput`, `AgentOrchestrationResult` e `IAgentOrchestrator`
-- [x] Criar `src/orchestration/MemoryContextCoordinator.ts` encapsulando busca híbrida/vetorial, rerank, `IContextAssembler`, `IShortTermMemory` e promoção assíncrona
-- [x] Criar `src/orchestration/AgentOrchestrator.ts` coordenando `InvestigationEngine`, descoberta contextual de ferramentas, `MemoryContextCoordinator`, `IAgentHarness` e pós-processamento (`SessionSummary`)
-- [x] Criar testes unitários em `src/orchestration/MemoryContextCoordinator.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - criar camada AgentOrchestration com MemoryContextCoordinator e AgentOrchestrator`)
-
-### Sub-Fase 2B: Remoção de Memory 2.0 do `AgentHarness` (Executor Puro)
-- [x] Adicionar `preAssembledContext?: boolean` em `src/domain/ports/IAgentHarness.ts`
-- [x] Remover dependências de memória (`IMemoryRepository`, `IShortTermMemory`, `IMemoryReranker`, `IEmbeddingProvider`, `IContextAssembler`) de `src/harness/AgentHarness.ts`
-- [x] Atualizar `src/config/container.ts`, `src/harness/AgentHarness.test.ts` e testes de integração (`HybridMemoryLifecycle`, `AgentHarness.integration`, etc.)
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - remover acoplamento de Memory 2.0 do AgentHarness tornando-o executor puro`)
-
-### Sub-Fase 2C: Enxugamento de `ProcessAgentResponseUseCase` e atualização do `container.ts`
-- [x] Refatorar `src/usecases/ProcessAgentResponseUseCase.ts` para delegar resolução/orquestração ao `IAgentOrchestrator`
-- [x] Atualizar `src/config/container.ts` exportando `agentOrchestrator` e injetando-o em `ProcessAgentResponseUse`
-- [x] Atualizar `src/usecases/ProcessAgentResponseUseCase.test.ts` e `src/harness/HybridSessionLifecycle.integration.test.ts`
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - delegar resolucao do ProcessAgentResponseUseCase para AgentOrchestrator e atualizar container`)
-
-### Sub-Fase 2D: Testes Arquiteturais de Fronteira & Fechamento da Fase 2
-- [x] Expandir `src/harness/HarnessBoundary.test.ts` para proibir dependências de memória em `src/harness/` e validar fronteiras de `src/orchestration/`
-- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteiras da camada AgentOrchestration e concluir Fase 2`)
+### T2.1: Filtro Estrito (`chat` + `tool_calls`) e Cache Curto no Redis
+- [x] Criar helper `isEligibleCopilotModel` exigindo `capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true` em `src/infrastructure/llm/CopilotModelCatalogService.ts`
+- [x] Filtrar `listModels(workspaceId)` para retornar apenas modelos elegíveis
+- [x] Adicionar cache opcional curto no Redis (`copilot:models:{workspaceId}`, TTL `60s`) e método `invalidateCache(workspaceId)` (injetando Redis no `src/config/container.ts`)
+- [x] Atualizar/adicionar testes unitários em `src/infrastructure/llm/CopilotModelCatalogService.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotModelCatalogService.test.ts`
 
 ---
 
-## Fase 3 — Padronização de Contratos, Contexto e Observabilidade (`feature/harness-phase-3-contracts`)
+## Fase 3 — Casos de Uso & Fallback Automático (`P0` + `P1`)
 
-**Branch:** `feature/harness-phase-3-contracts` (base: `feature/harness-separation`)  
-**Depende de:** Fase 2  
+**Depende de:** Fase 1 e Fase 2  
 **Status:** Concluída ✅
 
-### Sub-Fase 3A: Padronização de Contratos (`AgentContracts.ts` e `IAgentHarness.ts`)
-- [x] Criar `src/domain/contracts/AgentContracts.ts` com `AgentMessage`, `ToolDefinition`, `AgentExecutionContext` e helpers de serialização/normalização
-- [x] Atualizar `ToolCallRecord` em `src/domain/AgentRun.ts` com `callId?: string` e `iteration?: number`
-- [x] Atualizar `src/domain/ports/IAgentHarness.ts` com `runId`, `correlationId`, `partial`, `messages` e aliases `AgentExecutionRequest` / `AgentExecutionResult`
-- [x] Criar `src/domain/contracts/AgentContracts.test.ts` cobrindo serialização/desserialização, ordem de mensagens e `normalizeToolDefinition`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261208 - padronizar contratos AgentMessage, ToolDefinition, AgentExecutionRequest e AgentExecutionResult`)
+### T3.1: `GetWorkspaceLlmConfigUseCase`
+- [x] Criar `src/usecases/GetWorkspaceLlmConfigUseCase.ts` retornando DTO seguro (`provider`, `model`, `hasApiKey`, `maskedApiKey`, `fallbackLlmConfig` resumido e `copilotConnected`) sem expor chaves reais
+- [x] Criar testes unitários em `src/usecases/GetWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK, Copilot + fallback e tenant inexistente (`404`)
 
-### Sub-Fase 3B: Propagação de `correlationId` / `runId` e Associação de `callId`
-- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts`, `src/orchestration/MemoryContextCoordinator.ts`, `src/orchestration/AgentOrchestrator.ts` e `src/usecases/ProcessAgentResponseUseCase.ts` para gerar e propagar `correlationId` e `runId`
-- [x] Atualizar `src/harness/AgentHarness.ts` para propagar `correlationId`/`runId`, gerar `callId` + `iteration` por tool call e preencher `partial` e `messages`
-- [x] Adicionar testes unitários em `src/harness/AgentHarness.test.ts` e `src/orchestration/AgentOrchestrator.test.ts`
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - propagar correlationId e runId ponta a ponta com associacao de callId nas tool calls`)
+### T3.2: `UpdateWorkspaceLlmConfigUseCase`
+- [x] Criar `src/usecases/UpdateWorkspaceLlmConfigUseCase.ts` validando `provider` e `model`
+- [x] Implementar regra Copilot: exigir conexão (`412`), validar `model` na lista elegível (`400` se ausente/inelegível) e preservar `tenant.llmConfig` anterior em `fallbackLlmConfig` somente quando o provedor anterior não for `'github-copilot'`
+- [x] Implementar regra BYOK: exigir `apiKey` ou reaproveitar chave salva do mesmo provedor (ou do `fallbackLlmConfig` ao retornar do Copilot), limpando `fallbackLlmConfig` ao sair do Copilot
+- [x] Criar testes unitários em `src/usecases/UpdateWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK→Copilot, Copilot→Copilot preservando fallback, Copilot→BYOK, modelos inelegíveis (`400`), desconectado (`412`) e tenant inexistente (`404`)
 
-### Sub-Fase 3C: Separação de Mensagens Técnicas LLM e Evidências de Domínio (`EvidenceLedger`)
-- [x] Criar `src/orchestration/ToolEvidenceExtractor.ts` populando `EvidenceLedger` exclusivamente a partir de `ToolCallRecord` bem-sucedidos
-- [x] Integrar `evidenceLedger?: EvidenceLedger` em `IAgentOrchestrator`, `AgentOrchestrator` e `ProcessAgentResponseUseCase`
-- [x] Criar `src/orchestration/ToolEvidenceExtractor.test.ts` e adicionar cobertura em `AgentOrchestrator.test.ts`
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261208 - separar mensagens tecnicas LLM de evidencias de dominio com ToolEvidenceExtractor`)
-
-### Sub-Fase 3D: Validação de Fronteira de Contratos & Fechamento da Fase 3
-- [x] Atualizar `src/harness/HarnessBoundary.test.ts` validando isolamento de `src/domain/contracts/AgentContracts.ts`
-- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261208 - validar fronteira de contratos padronizados e concluir Fase 3`)
+### T3.3: `DisconnectCopilotUseCase`
+- [x] Criar `src/usecases/DisconnectCopilotUseCase.ts` com erro tipado `CopilotDisconnectConflictError` (`409 Conflict`) quando ativo em `'github-copilot'` sem `fallbackLlmConfig`
+- [x] Implementar desconexão + `catalogService.invalidateCache(workspaceId)` + restauração automática de `fallbackLlmConfig` para `llmConfig` (limpando `fallbackLlmConfig`) quando aplicável
+- [x] Criar testes unitários em `src/usecases/DisconnectCopilotUseCase.test.ts` cobrindo `409` sem fallback, fallback automático aplicado e desconexão com outro provedor ativo
 
 ---
 
-## Fase 4 — Evolução das Estratégias de Agentes (`feature/harness-phase-4-strategies`)
+## Fase 4 — Camada HTTP, RBAC, DI e Documentação (`P1` + `P2`)
 
-**Branch:** `feature/harness-phase-4-strategies` (base: `feature/harness-separation`)  
 **Depende de:** Fase 3  
 **Status:** Concluída ✅
 
-### Sub-Fase 4A: Registro Declarativo de Agentes (`AgentDefinitionRegistry`)
-- [x] Criar `src/orchestration/AgentDefinitionRegistry.ts` registrando `support-default`, `sre-investigation`, `incident-triage` e `session-summarizer`
-- [x] Integrar `AgentDefinitionRegistry` ao `src/orchestration/AgentOrchestrator.ts`
-- [x] Criar testes unitários em `src/orchestration/AgentDefinitionRegistry.test.ts`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - criar AgentDefinitionRegistry com definicoes declarativas de agentes`)
+### T4.1: Controllers, Rotas com RBAC `Role.ADMIN` e Wiring no Container
+- [x] Criar `src/controllers/WorkspaceLlmConfigController.ts` para `GET` e `PATCH /api/llm/:workspaceId/config`
+- [x] Atualizar `src/controllers/CopilotAuthController.ts` para delegar `disconnect` ao `DisconnectCopilotUseCase` e mapear `CopilotDisconnectConflictError` para `409 Conflict`
+- [x] Atualizar `src/api/llmRouter.ts` registrando `GET /llm/:workspaceId/config` e `PATCH /llm/:workspaceId/config` (com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')`, `requireRole(Role.ADMIN)` no `PATCH` e `auditLogger`)
+- [x] Atualizar `src/config/container.ts` e `src/app.ts` com o wiring das novas dependências
+- [x] Criar/atualizar testes em `WorkspaceLlmConfigController.test.ts`, `CopilotAuthController.test.ts`, `src/api/llmRouter.test.ts` (incluindo `403` para `Role.OPERATOR` no `PATCH`) e `src/api/copilotAuthRouter.test.ts`
 
-### Sub-Fase 4B: `EvidenceSufficiencyEvaluator` e Evolução do `PlaybookRegistry`
-- [x] Adicionar `getByDomain` e `listIds` em `src/domain/workflows/PlaybookRegistry.ts`
-- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.ts` avaliando cobertura e confiança de evidências (`high`, `medium`, `low`, `insufficient`)
-- [x] Criar `src/domain/workflows/EvidenceSufficiencyEvaluator.test.ts` e expandir `src/domain/workflows/PlaybookRegistry.test.ts`
-- [x] Validar `npm run build` e `npm run test:unit` e commitar (`20261209 - implementar EvidenceSufficiencyEvaluator e evoluir PlaybookRegistry`)
+### T4.2: Validação dos Workers (`P2`) e Atualização de `docs/api.md`
+- [x] Validar via testes que `ProcessAgentResponseUse`, `MemoryPromotionWorker` e `EvaluationWorker` consomem imediatamente o `tenant.llmConfig` atualizado com `{ workspaceId }`
+- [x] Atualizar `docs/api.md` documentando `GET /api/llm/:workspaceId/config`, `PATCH /api/llm/:workspaceId/config`, o filtro de elegibilidade em `GET /api/llm/copilot/:workspaceId/models` e o comportamento `409`/fallback em `DELETE /api/auth/copilot/:workspaceId`
 
-### Sub-Fase 4C: Integração da Suficiência e Especializações no `AgentOrchestrator` + Teste E2E
-- [x] Atualizar `src/domain/ports/IAgentOrchestrator.ts` com `agentId?: string` e `evidenceSufficiency?: EvidenceSufficiencyReport`
-- [x] Integrar seleção de `agentId` e avaliação de suficiência no `src/orchestration/AgentOrchestrator.ts`
-- [x] Criar teste de integração `src/orchestration/AgentStrategies.integration.test.ts` reutilizando um único `AgentHarness` puro
-- [x] Validar `npm run build`, `npm run test:unit` e `npm run test:integration` e commitar (`20261209 - integrar EvidenceSufficiencyEvaluator e agentes especializados no AgentOrchestrator`)
+---
 
-### Sub-Fase 4D: Verificação de Intocabilidade do `AgentHarness`, Atualização do Roadmap & Fechamento
-- [x] Verificar que `src/harness/AgentHarness.ts` não sofreu nenhuma alteração na Fase 4 (`git diff`)
-- [x] Atualizar `roadmap.md` marcando Fase 6.5 como Concluída ✅ e Fase 7 como Próximo Foco
-- [x] Executar validação final (`npm run build`, `npm run test:unit`, `npm run test:integration`) e commitar (`20261209 - concluir Fase 4 e atualizar TODO e roadmap com encerramento da Fase 6.5`)
+## Fase X — Verificação Final
+
+**Depende de:** Fase 4  
+**Status:** Concluída ✅
+
+- [x] Executar `npm run build` e `npm run test:unit` (100% verdes)
+- [x] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`) e validação de API (`python .agents/skills/api-patterns/scripts/api_validator.py .`)
+- [x] Executar validação ponta a ponta (suíte E2E HTTP in-process em `llmRouter.test.ts`/`copilotAuthRouter.test.ts` + testes dos workers): Device Flow → `GET /models` (só `chat` + `tool_calls: true`) → `PATCH /config` (`403` como `operator`, `200` como `admin`) → consumo nos workers → `DELETE /auth/copilot/:workspaceId` confirmando fallback automático (e `409` sem fallback)
+- [x] Atualizar status final em `docs/workspace-llm-config.md` (`PHASE X COMPLETE`)
+- [x] Escrever um release notes em `docs\release-notes-workspace-llm-config.md`
 
 ---
 
 ## Histórico de Fases Anteriores Concluídas
+
+<details>
+<summary><b>Fase 13 (Roadmap 6.5): Separação Execução vs. Resolução (AgentHarness) — Concluída ✅</b></summary>
+
+- [x] Fase 1 — Limpeza Incremental de Fronteiras (`IAgentHarness`, `AgentDefinition`, `AbortSignal`, `IToolDeduplicationStrategy`, `InvestigationEngine` em `src/domain/workflows/`, `HarnessBoundary.test.ts`)
+- [x] Fase 2 — Extração da Camada `AgentOrchestration` (`IAgentOrchestrator`, `MemoryContextCoordinator`, `AgentOrchestrator`, remoção de Memory 2.0 do `AgentHarness`, enxugamento de `ProcessAgentResponseUseCase`)
+- [x] Fase 3 — Padronização de Contratos, Contexto e Observabilidade (`AgentContracts.ts`, propagação de `correlationId`/`runId`/`callId`, `ToolEvidenceExtractor`)
+- [x] Fase 4 — Evolução das Estratégias de Agentes (`AgentDefinitionRegistry`, `EvidenceSufficiencyEvaluator`, `AgentStrategies.integration.test.ts`, intocabilidade do `AgentHarness`)
+- [x] Documento consolidado: [docs/release-notes-harness-separation.md](docs/release-notes-harness-separation.md)
+</details>
 
 <details>
 <summary><b>Fase 12: Webhook e Polling para Chat na Plataforma Web — Concluída ✅</b></summary>

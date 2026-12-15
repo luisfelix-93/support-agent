@@ -59,6 +59,7 @@ describe('EvaluationWorker', () => {
         tenantRepository = {
             findByWorkspaceId: vi.fn().mockResolvedValue(tenant),
             save: vi.fn(),
+            updateLlmConfig: vi.fn().mockResolvedValue(true),
         };
 
         evaluationRepository = {
