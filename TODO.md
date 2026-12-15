@@ -42,22 +42,22 @@
 ## Fase 3 — Casos de Uso & Fallback Automático (`P0` + `P1`)
 
 **Depende de:** Fase 1 e Fase 2  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
 ### T3.1: `GetWorkspaceLlmConfigUseCase`
-- [ ] Criar `src/usecases/GetWorkspaceLlmConfigUseCase.ts` retornando DTO seguro (`provider`, `model`, `hasApiKey`, `maskedApiKey`, `fallbackLlmConfig` resumido e `copilotConnected`) sem expor chaves reais
-- [ ] Criar testes unitários em `src/usecases/GetWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK, Copilot + fallback e tenant inexistente (`404`)
+- [x] Criar `src/usecases/GetWorkspaceLlmConfigUseCase.ts` retornando DTO seguro (`provider`, `model`, `hasApiKey`, `maskedApiKey`, `fallbackLlmConfig` resumido e `copilotConnected`) sem expor chaves reais
+- [x] Criar testes unitários em `src/usecases/GetWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK, Copilot + fallback e tenant inexistente (`404`)
 
 ### T3.2: `UpdateWorkspaceLlmConfigUseCase`
-- [ ] Criar `src/usecases/UpdateWorkspaceLlmConfigUseCase.ts` validando `provider` e `model`
-- [ ] Implementar regra Copilot: exigir conexão (`412`), validar `model` na lista elegível (`400` se ausente/inelegível) e preservar `tenant.llmConfig` anterior em `fallbackLlmConfig` somente quando o provedor anterior não for `'github-copilot'`
-- [ ] Implementar regra BYOK: exigir `apiKey` ou reaproveitar chave salva do mesmo provedor (ou do `fallbackLlmConfig` ao retornar do Copilot), limpando `fallbackLlmConfig` ao sair do Copilot
-- [ ] Criar testes unitários em `src/usecases/UpdateWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK→Copilot, Copilot→Copilot preservando fallback, Copilot→BYOK, modelos inelegíveis (`400`), desconectado (`412`) e tenant inexistente (`404`)
+- [x] Criar `src/usecases/UpdateWorkspaceLlmConfigUseCase.ts` validando `provider` e `model`
+- [x] Implementar regra Copilot: exigir conexão (`412`), validar `model` na lista elegível (`400` se ausente/inelegível) e preservar `tenant.llmConfig` anterior em `fallbackLlmConfig` somente quando o provedor anterior não for `'github-copilot'`
+- [x] Implementar regra BYOK: exigir `apiKey` ou reaproveitar chave salva do mesmo provedor (ou do `fallbackLlmConfig` ao retornar do Copilot), limpando `fallbackLlmConfig` ao sair do Copilot
+- [x] Criar testes unitários em `src/usecases/UpdateWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK→Copilot, Copilot→Copilot preservando fallback, Copilot→BYOK, modelos inelegíveis (`400`), desconectado (`412`) e tenant inexistente (`404`)
 
 ### T3.3: `DisconnectCopilotUseCase`
-- [ ] Criar `src/usecases/DisconnectCopilotUseCase.ts` com erro tipado `CopilotDisconnectConflictError` (`409 Conflict`) quando ativo em `'github-copilot'` sem `fallbackLlmConfig`
-- [ ] Implementar desconexão + `catalogService.invalidateCache(workspaceId)` + restauração automática de `fallbackLlmConfig` para `llmConfig` (limpando `fallbackLlmConfig`) quando aplicável
-- [ ] Criar testes unitários em `src/usecases/DisconnectCopilotUseCase.test.ts` cobrindo `409` sem fallback, fallback automático aplicado e desconexão com outro provedor ativo
+- [x] Criar `src/usecases/DisconnectCopilotUseCase.ts` com erro tipado `CopilotDisconnectConflictError` (`409 Conflict`) quando ativo em `'github-copilot'` sem `fallbackLlmConfig`
+- [x] Implementar desconexão + `catalogService.invalidateCache(workspaceId)` + restauração automática de `fallbackLlmConfig` para `llmConfig` (limpando `fallbackLlmConfig`) quando aplicável
+- [x] Criar testes unitários em `src/usecases/DisconnectCopilotUseCase.test.ts` cobrindo `409` sem fallback, fallback automático aplicado e desconexão com outro provedor ativo
 
 ---
 
