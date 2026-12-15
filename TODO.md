@@ -29,13 +29,13 @@
 ## Fase 2 — Catálogo Elegível do Copilot (`P0`)
 
 **Depende de:** Nenhuma (paralelizável com Fase 1)  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
 ### T2.1: Filtro Estrito (`chat` + `tool_calls`) e Cache Curto no Redis
-- [ ] Criar helper `isEligibleCopilotModel` exigindo `capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true` em `src/infrastructure/llm/CopilotModelCatalogService.ts`
-- [ ] Filtrar `listModels(workspaceId)` para retornar apenas modelos elegíveis
-- [ ] Adicionar cache opcional curto no Redis (`copilot:models:{workspaceId}`, TTL `60s`) e método `invalidateCache(workspaceId)` (injetando Redis no `src/config/container.ts`)
-- [ ] Atualizar/adicionar testes unitários em `src/infrastructure/llm/CopilotModelCatalogService.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotModelCatalogService.test.ts`
+- [x] Criar helper `isEligibleCopilotModel` exigindo `capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true` em `src/infrastructure/llm/CopilotModelCatalogService.ts`
+- [x] Filtrar `listModels(workspaceId)` para retornar apenas modelos elegíveis
+- [x] Adicionar cache opcional curto no Redis (`copilot:models:{workspaceId}`, TTL `60s`) e método `invalidateCache(workspaceId)` (injetando Redis no `src/config/container.ts`)
+- [x] Atualizar/adicionar testes unitários em `src/infrastructure/llm/CopilotModelCatalogService.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotModelCatalogService.test.ts`
 
 ---
 

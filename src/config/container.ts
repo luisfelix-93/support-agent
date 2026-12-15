@@ -113,7 +113,7 @@ copilotAuthRepository.ensureIndexes().catch((err) => {
 export const gitHubDeviceAuthService = new GitHubDeviceAuthService(redisConnection, copilotAuthRepository);
 export const copilotTokenService = new CopilotTokenService(redisConnection, copilotAuthRepository);
 LLMFactory.configureCopilotTokenService(copilotTokenService);
-export const copilotModelCatalogService = new CopilotModelCatalogService(copilotTokenService);
+export const copilotModelCatalogService = new CopilotModelCatalogService(copilotTokenService, redisConnection);
 
 // ─── Infrastructure Adapters & Factories ─────────────
 const queueAdapter = new BullMQAdapter(redisConnection);
