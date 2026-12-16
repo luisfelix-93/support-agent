@@ -587,6 +587,70 @@ describe('E2E HTTP in-process: Copilot Models -> PATCH Config -> GET Config -> D
                                     },
                                 },
                                 {
+                                    id: 'claude-haiku-5.5',
+                                    name: 'Claude Haiku 5.5',
+                                    vendor: 'Anthropic',
+                                    model_picker_enabled: true,
+                                    policy: { state: 'enabled' },
+                                    supported_endpoints: ['/chat/completions'],
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
+                                    id: 'gpt-6.1-sol',
+                                    name: 'GPT-6.1 Sol',
+                                    vendor: 'OpenAI',
+                                    model_picker_enabled: true,
+                                    policy: { state: 'enabled' },
+                                    supported_endpoints: ['/responses'],
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
+                                    id: 'kimi-k3-base',
+                                    name: 'Kimi K3 (GitHub)',
+                                    vendor: 'Experimental',
+                                    model_picker_enabled: false,
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
+                                    id: 'kimi-k3-copilot',
+                                    name: 'Kimi K3 (GitHub)',
+                                    vendor: 'Experimental',
+                                    model_picker_enabled: false,
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
+                                    id: 'albatross',
+                                    name: 'albatross',
+                                    vendor: 'Experimental',
+                                    model_picker_enabled: false,
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
+                                    id: 'hawk-goshawk',
+                                    name: 'Hawk',
+                                    vendor: 'Experimental',
+                                    model_picker_enabled: false,
+                                    capabilities: {
+                                        type: 'chat',
+                                        supports: { tool_calls: true },
+                                    },
+                                },
+                                {
                                     id: 'text-embedding-3-small',
                                     name: 'Embedding Small',
                                     vendor: 'openai',
@@ -712,7 +776,7 @@ describe('E2E HTTP in-process: Copilot Models -> PATCH Config -> GET Config -> D
             });
         };
 
-        // 1. GET /models retorna apenas modelos elegíveis (chat + tool_calls: true)
+        // 1. GET /models retorna apenas modelos elegíveis (modelPickerEnabled: true, chat + tool_calls: true, policy enabled)
         mockJwtAs(Role.OPERATOR);
         const modelsRes = await fetch(`${baseUrl}/llm/copilot/${workspaceId}/models`, {
             headers: { Authorization: 'Bearer jwt-operator' },
@@ -728,6 +792,30 @@ describe('E2E HTTP in-process: Copilot Models -> PATCH Config -> GET Config -> D
                     name: 'GPT-4o',
                     vendor: 'openai',
                     modelPickerEnabled: true,
+                    capabilities: {
+                        type: 'chat',
+                        supports: { tool_calls: true },
+                    },
+                },
+                {
+                    id: 'claude-haiku-5.5',
+                    name: 'Claude Haiku 5.5',
+                    vendor: 'Anthropic',
+                    modelPickerEnabled: true,
+                    policyState: 'enabled',
+                    supportedEndpoints: ['/chat/completions'],
+                    capabilities: {
+                        type: 'chat',
+                        supports: { tool_calls: true },
+                    },
+                },
+                {
+                    id: 'gpt-6.1-sol',
+                    name: 'GPT-6.1 Sol',
+                    vendor: 'OpenAI',
+                    modelPickerEnabled: true,
+                    policyState: 'enabled',
+                    supportedEndpoints: ['/responses'],
                     capabilities: {
                         type: 'chat',
                         supports: { tool_calls: true },
@@ -750,20 +838,47 @@ describe('E2E HTTP in-process: Copilot Models -> PATCH Config -> GET Config -> D
             error: 'Forbidden: insufficient permissions.',
         });
 
-        // 3. PATCH /config como ADMIN com modelo inelegível retorna 400
+        // 3. PATCH /config como ADMIN com modelos inelegíveis (embeddings ou modelPickerEnabled: false) retorna 400
         mockJwtAs(Role.ADMIN);
-        const ineligiblePatchRes = await fetch(`${baseUrl}/llm/${workspaceId}/config`, {
+        for (const ineligibleModel of ['text-embedding-3-small', 'kimi-k3-base']) {
+            const ineligiblePatchRes = await fetch(`${baseUrl}/llm/${workspaceId}/config`, {
+                method: 'PATCH',
+                headers: {
+                    Authorization: 'Bearer jwt-admin',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ provider: 'github-copilot', model: ineligibleModel }),
+            });
+            expect(ineligiblePatchRes.status).toBe(400);
+            expect((await ineligiblePatchRes.json()).error).toContain('not available or does not support chat');
+        }
+
+        // 4a. PATCH /config como ADMIN aceita modelo /responses elegível (gpt-6.1-sol) e preserva BYOK no fallback
+        const solPatchRes = await fetch(`${baseUrl}/llm/${workspaceId}/config`, {
             method: 'PATCH',
             headers: {
                 Authorization: 'Bearer jwt-admin',
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ provider: 'github-copilot', model: 'text-embedding-3-small' }),
+            body: JSON.stringify({ provider: 'github-copilot', model: 'gpt-6.1-sol' }),
         });
-        expect(ineligiblePatchRes.status).toBe(400);
-        expect((await ineligiblePatchRes.json()).error).toContain('not available or does not support chat');
+        expect(solPatchRes.status).toBe(200);
+        expect(await solPatchRes.json()).toEqual({
+            workspaceId,
+            llmConfig: {
+                provider: 'github-copilot',
+                model: 'gpt-6.1-sol',
+                hasApiKey: false,
+            },
+            fallbackLlmConfig: {
+                provider: 'openai',
+                model: 'gpt-4o-mini',
+                hasApiKey: true,
+            },
+            copilotConnected: true,
+        });
 
-        // 4. PATCH /config como ADMIN com modelo elegível retorna 200 e preserva BYOK criptografado no fallback
+        // 4b. PATCH /config como ADMIN com gpt-4o retorna 200 e mantém BYOK criptografado no fallback
         const validPatchRes = await fetch(`${baseUrl}/llm/${workspaceId}/config`, {
             method: 'PATCH',
             headers: {

@@ -1,15 +1,38 @@
 import OpenAI from 'openai';
+import { logger } from '../../config/logger.js';
 import type { ILLMProvider, LLMResponse } from '../../domain/ports/ILLMProvider.js';
 import type { ChatContext } from '../../domain/ChatContext.js';
-import { ToolCall } from '../../domain/ToolCall.js';
 import type { ICopilotTokenProvider } from './CopilotTokenService.js';
+import { buildCopilotInferenceHeaders, type CopilotInitiator } from './CopilotHeaders.js';
+import { normalizeCopilotEndpoint, type ICopilotModelCatalog } from './CopilotModelCatalogService.js';
+import type { CopilotEndpointType, ICopilotExecutionStrategy } from './CopilotExecutionStrategy.js';
+import { CopilotChatCompletionsStrategy } from './CopilotChatCompletionsStrategy.js';
+import { CopilotResponsesStrategy } from './CopilotResponsesStrategy.js';
 
-const COPILOT_DEFAULT_HEADERS = {
-    'Copilot-Integration-Id': 'vscode-chat',
-    'Editor-Version': 'vscode/1.96.0',
-    'Editor-Plugin-Version': 'copilot-chat/0.24.0',
-    'Openai-Intent': 'conversation-panel',
-};
+const log = logger.child({ module: 'CopilotAdapter' });
+
+function extractUpstreamErrorDetails(err: unknown): { status?: number; code?: string } {
+    const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : undefined;
+    const rawCode = (err as any)?.code ?? (err as any)?.error?.code;
+    const code = typeof rawCode === 'string' && rawCode.trim().length > 0 ? rawCode.trim() : undefined;
+
+    return {
+        ...(status !== undefined ? { status } : {}),
+        ...(code !== undefined ? { code } : {}),
+    };
+}
+
+function isUnsupportedChatEndpointError(err: unknown): boolean {
+    const { status, code } = extractUpstreamErrorDetails(err);
+    if (status !== 400) {
+        return false;
+    }
+
+    return code === 'unsupported_api_for_model' || code === 'model_not_supported';
+}
 
 export class CopilotAdapter implements ILLMProvider {
     public readonly providerName = 'github-copilot';
@@ -18,91 +41,129 @@ export class CopilotAdapter implements ILLMProvider {
     constructor(
         private readonly workspaceId: string,
         private readonly model: string,
-        private readonly tokenService: ICopilotTokenProvider
+        private readonly tokenService: ICopilotTokenProvider,
+        private readonly modelCatalog?: ICopilotModelCatalog,
+        private readonly strategies: Record<CopilotEndpointType, ICopilotExecutionStrategy> = {
+            '/chat/completions': new CopilotChatCompletionsStrategy(),
+            '/responses': new CopilotResponsesStrategy(),
+        }
     ) {
         this.modelName = this.model;
     }
 
     async generateResponse(context: ChatContext, tools?: any[]): Promise<LLMResponse> {
-        const messages = context.messages.map((msg) => ({
-            role: msg.role === 'system' && this.model.includes('deepseek') ? 'user' : msg.role,
-            content: msg.content,
-        }));
+        const { endpoint, hasExplicitEndpointMetadata } = await this.resolveEndpoint();
 
-        const openAITools =
-            tools && tools.length > 0
-                ? tools.map((t) => ({
-                      type: 'function',
-                      function: {
-                          name: t.name,
-                          description: t.description || '',
-                          parameters: t.inputSchema || { type: 'object', properties: {} },
-                      },
-                  }))
-                : undefined;
+        try {
+            return await this.executeWithAuthRetry(endpoint, context, tools);
+        } catch (err) {
+            if (
+                endpoint === '/chat/completions' &&
+                !hasExplicitEndpointMetadata &&
+                isUnsupportedChatEndpointError(err)
+            ) {
+                log.warn(
+                    { workspaceId: this.workspaceId, model: this.model, fromEndpoint: endpoint, toEndpoint: '/responses' },
+                    'Modelo rejeitado em /chat/completions sem metadado de endpoint; tentando fallback para /responses.'
+                );
+                try {
+                    return await this.executeWithAuthRetry('/responses', context, tools);
+                } catch (fallbackErr) {
+                    this.logUpstreamFailure('/responses', fallbackErr);
+                    throw fallbackErr;
+                }
+            }
+            this.logUpstreamFailure(endpoint, err);
+            throw err;
+        }
+    }
 
-        const executeCompletion = async () => {
+    private logUpstreamFailure(endpoint: CopilotEndpointType, err: unknown): void {
+        const { status, code } = extractUpstreamErrorDetails(err);
+        log.error(
+            {
+                workspaceId: this.workspaceId,
+                model: this.model,
+                endpoint,
+                ...(status !== undefined ? { status } : {}),
+                ...(code !== undefined ? { code } : {}),
+                errorMessage: err instanceof Error ? err.message : String(err),
+            },
+            'Erro na chamada upstream ao GitHub Copilot.'
+        );
+    }
+
+    private async resolveEndpoint(): Promise<{
+        endpoint: CopilotEndpointType;
+        hasExplicitEndpointMetadata: boolean;
+    }> {
+        if (!this.modelCatalog) {
+            return { endpoint: '/chat/completions', hasExplicitEndpointMetadata: false };
+        }
+
+        let modelSummary;
+        try {
+            modelSummary = await this.modelCatalog.getModelById(this.workspaceId, this.model);
+        } catch (err) {
+            log.warn(
+                { workspaceId: this.workspaceId, model: this.model, err },
+                'Falha ao consultar catálogo Copilot para roteamento de endpoint; usando /chat/completions.'
+            );
+            return { endpoint: '/chat/completions', hasExplicitEndpointMetadata: false };
+        }
+
+        if (modelSummary?.supportedEndpoints && modelSummary.supportedEndpoints.length > 0) {
+            const normalized = modelSummary.supportedEndpoints.map(normalizeCopilotEndpoint);
+            const supportsResponses = normalized.includes('/responses');
+            const supportsChat = normalized.includes('/chat/completions');
+
+            if (supportsResponses && !supportsChat) {
+                return { endpoint: '/responses', hasExplicitEndpointMetadata: true };
+            }
+            if (supportsChat) {
+                return { endpoint: '/chat/completions', hasExplicitEndpointMetadata: true };
+            }
+            if (supportsResponses) {
+                return { endpoint: '/responses', hasExplicitEndpointMetadata: true };
+            }
+        }
+
+        return { endpoint: '/chat/completions', hasExplicitEndpointMetadata: false };
+    }
+
+    private async executeWithAuthRetry(
+        endpoint: CopilotEndpointType,
+        context: ChatContext,
+        tools?: any[]
+    ): Promise<LLMResponse> {
+        const lastMessage = context.messages[context.messages.length - 1];
+        const initiator: CopilotInitiator =
+            lastMessage && lastMessage.role !== 'user' ? 'agent' : 'user';
+
+        const runOnce = async () => {
             const { token, apiEndpoint } = await this.tokenService.getCopilotToken(this.workspaceId);
             const client = new OpenAI({
                 apiKey: token,
                 baseURL: apiEndpoint,
-                defaultHeaders: COPILOT_DEFAULT_HEADERS,
+                defaultHeaders: buildCopilotInferenceHeaders({ initiator }),
             });
 
-            return client.chat.completions.create({
+            return this.strategies[endpoint].execute({
+                client,
                 model: this.model,
-                messages: messages as any,
-                tools: openAITools as any,
+                context,
+                tools,
             });
         };
 
-        let response;
         try {
-            response = await executeCompletion();
+            return await runOnce();
         } catch (err) {
             if ((err as { status?: number })?.status === 401) {
                 await this.tokenService.invalidateToken(this.workspaceId);
-                response = await executeCompletion();
-            } else {
-                throw err;
+                return await runOnce();
             }
+            throw err;
         }
-
-        const choice = response.choices[0];
-        if (!choice) {
-            throw new Error('No response choices returned from GitHub Copilot API');
-        }
-
-        const usage = response.usage
-            ? {
-                  inputTokens: response.usage.prompt_tokens,
-                  outputTokens: response.usage.completion_tokens,
-                  totalTokens: response.usage.total_tokens,
-              }
-            : undefined;
-
-        if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
-            const toolCall = choice.message.tool_calls[0];
-            if (toolCall && toolCall.type === 'function') {
-                const args =
-                    typeof toolCall.function.arguments === 'string' &&
-                    toolCall.function.arguments.trim() !== ''
-                        ? JSON.parse(toolCall.function.arguments)
-                        : {};
-                const toolResponse: LLMResponse = {
-                    type: 'tool_call',
-                    tool: new ToolCall(toolCall.function.name, args),
-                };
-                if (usage) toolResponse.usage = usage;
-                return toolResponse;
-            }
-        }
-
-        const textResponse: LLMResponse = {
-            type: 'text',
-            content: choice.message.content || '',
-        };
-        if (usage) textResponse.usage = usage;
-        return textResponse;
     }
 }

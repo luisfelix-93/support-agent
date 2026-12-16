@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 import { logger } from '../../config/logger.js';
 import type { ICopilotTokenProvider } from './CopilotTokenService.js';
+import { buildCopilotModelsHeaders } from './CopilotHeaders.js';
 
 const log = logger.child({ module: 'CopilotModelCatalogService' });
 
@@ -9,6 +10,16 @@ const COPILOT_MODELS_CACHE_TTL_SECONDS = 60;
 const REDIS_CACHE_TIMEOUT_MS = 500;
 const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+export const SUPPORTED_COPILOT_ENDPOINTS = new Set(['/chat/completions', '/responses']);
+
+export function normalizeCopilotEndpoint(endpoint: string): string {
+    const normalized = endpoint.trim().toLowerCase();
+    if (normalized.length === 0) {
+        return '';
+    }
+    return normalized.startsWith('/') ? normalized : `/${normalized}`;
+}
+
 export type CopilotModelCacheClient = Pick<Redis, 'get' | 'set' | 'del'>;
 
 export type CopilotModelSummary = {
@@ -16,8 +27,16 @@ export type CopilotModelSummary = {
     name: string;
     vendor?: string;
     modelPickerEnabled?: boolean;
+    policyState?: string;
+    supportedEndpoints?: string[];
     capabilities?: Record<string, unknown>;
 };
+
+export interface ICopilotModelCatalog {
+    listModels(workspaceId: string): Promise<CopilotModelSummary[]>;
+    getModelById(workspaceId: string, modelId: string): Promise<CopilotModelSummary | null>;
+    invalidateCache(workspaceId: string): Promise<void>;
+}
 
 export class CopilotUpstreamError extends Error {
     constructor(
@@ -35,6 +54,10 @@ interface RawCopilotModel {
     vendor?: unknown;
     model_picker_enabled?: unknown;
     modelPickerEnabled?: unknown;
+    policy?: unknown;
+    policyState?: unknown;
+    supported_endpoints?: unknown;
+    supportedEndpoints?: unknown;
     capabilities?: unknown;
 }
 
@@ -72,6 +95,41 @@ function normalizeModelSummary(item: RawCopilotModel): CopilotModelSummary {
         summary.modelPickerEnabled = pickerEnabled;
     }
 
+    const rawPolicyState =
+        isRecord(item.policy) && typeof item.policy.state === 'string'
+            ? item.policy.state
+            : typeof item.policyState === 'string'
+              ? item.policyState
+              : undefined;
+    if (rawPolicyState !== undefined) {
+        const normalizedPolicyState = rawPolicyState.trim().toLowerCase();
+        if (normalizedPolicyState.length > 0) {
+            summary.policyState = normalizedPolicyState;
+        }
+    }
+
+    const rawSupportedEndpoints = Array.isArray(item.supported_endpoints)
+        ? item.supported_endpoints
+        : Array.isArray(item.supportedEndpoints)
+          ? item.supportedEndpoints
+          : undefined;
+    if (rawSupportedEndpoints !== undefined) {
+        const seen = new Set<string>();
+        const normalizedEndpoints: string[] = [];
+        for (const entry of rawSupportedEndpoints) {
+            if (typeof entry !== 'string') {
+                continue;
+            }
+            const normalizedEndpoint = normalizeCopilotEndpoint(entry);
+            if (normalizedEndpoint.length === 0 || seen.has(normalizedEndpoint)) {
+                continue;
+            }
+            seen.add(normalizedEndpoint);
+            normalizedEndpoints.push(normalizedEndpoint);
+        }
+        summary.supportedEndpoints = normalizedEndpoints;
+    }
+
     if (isRecord(item.capabilities)) {
         summary.capabilities = sanitizeRecord(item.capabilities);
     }
@@ -93,7 +151,11 @@ function isValidCachedModelSummary(value: unknown): value is RawCopilotModel {
 }
 
 export function isEligibleCopilotModel(model: CopilotModelSummary): boolean {
-    if (!isRecord(model) || !Object.hasOwn(model, 'capabilities')) {
+    if (!isRecord(model) || model.modelPickerEnabled !== true) {
+        return false;
+    }
+
+    if (!Object.hasOwn(model, 'capabilities')) {
         return false;
     }
 
@@ -106,7 +168,31 @@ export function isEligibleCopilotModel(model: CopilotModelSummary): boolean {
         return false;
     }
 
-    return Object.hasOwn(capabilities.supports, 'tool_calls') && capabilities.supports.tool_calls === true;
+    if (!Object.hasOwn(capabilities.supports, 'tool_calls') || capabilities.supports.tool_calls !== true) {
+        return false;
+    }
+
+    if (model.policyState !== undefined) {
+        if (typeof model.policyState !== 'string' || model.policyState.trim().toLowerCase() !== 'enabled') {
+            return false;
+        }
+    }
+
+    if (model.supportedEndpoints !== undefined) {
+        if (!Array.isArray(model.supportedEndpoints)) {
+            return false;
+        }
+        const hasSupportedEndpoint = model.supportedEndpoints.some(
+            (endpoint) =>
+                typeof endpoint === 'string' &&
+                SUPPORTED_COPILOT_ENDPOINTS.has(normalizeCopilotEndpoint(endpoint))
+        );
+        if (!hasSupportedEndpoint) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 async function withCacheTimeout<T>(operation: Promise<T>, timeoutMs: number = REDIS_CACHE_TIMEOUT_MS): Promise<T> {
@@ -128,7 +214,7 @@ async function withCacheTimeout<T>(operation: Promise<T>, timeoutMs: number = RE
     }
 }
 
-export class CopilotModelCatalogService {
+export class CopilotModelCatalogService implements ICopilotModelCatalog {
     constructor(
         private readonly tokenService: ICopilotTokenProvider,
         private readonly redis?: CopilotModelCacheClient,
@@ -163,6 +249,16 @@ export class CopilotModelCatalogService {
         await this.writeCachedModels(workspaceId, eligibleModels);
 
         return eligibleModels;
+    }
+
+    async getModelById(workspaceId: string, modelId: string): Promise<CopilotModelSummary | null> {
+        if (typeof modelId !== 'string' || modelId.trim().length === 0) {
+            return null;
+        }
+
+        const models = await this.listModels(workspaceId);
+        const normalizedId = modelId.trim();
+        return models.find((model) => model.id === normalizedId) ?? null;
     }
 
     private async readCachedModels(workspaceId: string): Promise<CopilotModelSummary[] | null> {
@@ -236,13 +332,7 @@ export class CopilotModelCatalogService {
 
         const response = await fetch(url, {
             method: 'GET',
-            headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: 'application/json',
-                'Copilot-Integration-Id': 'vscode-chat',
-                'Editor-Version': 'vscode/1.96.0',
-                'Editor-Plugin-Version': 'copilot-chat/0.24.0',
-            },
+            headers: buildCopilotModelsHeaders(token),
             redirect: 'error',
             signal: AbortSignal.timeout(COPILOT_MODELS_TIMEOUT_MS),
         });

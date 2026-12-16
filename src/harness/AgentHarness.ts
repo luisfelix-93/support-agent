@@ -714,7 +714,15 @@ export class AgentHarness implements IAgentHarness {
                         });
                     }
 
-                    log.error({ err: error, durationMs }, 'Erro durante a execução do Agent Harness.');
+                    log.error(
+                        {
+                            err: error,
+                            durationMs,
+                            provider: input.llmProvider.providerName,
+                            model: input.llmProvider.modelName,
+                        },
+                        'Erro durante a execução do Agent Harness.'
+                    );
 
                     agentRunsTotal.inc({ tenantId: input.tenantId, status: 'failed' });
                     agentRunsFailedTotal.inc({ tenantId: input.tenantId, reason: errorMessage });

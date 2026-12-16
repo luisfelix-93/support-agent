@@ -1,98 +1,96 @@
-# TODO — API Unificada de Configuração LLM por Workspace (`github-copilot` & BYOK)
+# TODO — Roteamento de Protocolos e Elegibilidade de Modelos GitHub Copilot (Opção A)
 
-> Checklist operacional de implementação para consulta e atualização dinâmica da configuração LLM do workspace (`GET` / `PATCH /api/llm/:workspaceId/config`), elegibilidade estrita de modelos GitHub Copilot (`capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true`), preservação criptografada de `fallbackLlmConfig` com fallback automático na desconexão e controle RBAC `Role.ADMIN`.  
+> Checklist operacional de implementação para corrigir o erro `400 The requested model is not supported` (`code: "model_not_supported"`) no provedor `github-copilot`, endurecendo a elegibilidade no `CopilotModelCatalogService` (`modelPickerEnabled`, `policy.state`, `supported_endpoints`), centralizando os headers do Copilot e adicionando roteamento entre `/chat/completions` e `/responses` (OpenAI Responses API) no `CopilotAdapter`.  
 > Marque `[x]` conforme cada item for concluído.  
-> Plano técnico detalhado: [docs/workspace-llm-config.md](docs/workspace-llm-config.md) | Documentação da API: [docs/api.md](docs/api.md)  
-> **Branch de desenvolvimento:** `feat/workspace-llm-config` (base: `dev`)  
-> **Fase anterior:** Fase 13 (Roadmap 6.5) — Separação Execução vs. Resolução (`AgentHarness`) (Concluída ✅)
+> Plano técnico detalhado: [docs/copilot-model-routing.md](docs/copilot-model-routing.md)  
+> **Branch de desenvolvimento:** `fix/copilot-model-routing`  
+> **Fase anterior:** API Unificada de Configuração LLM por Workspace (`github-copilot` & BYOK) (Concluída ✅)
 
 ---
 
-## Fase 1 — Domínio e Persistência Segura
+## Fase 1 — Headers & Catálogo Elegível do Copilot (`P0`)
 
 **Status:** Concluída ✅
 
-### T1.1: Contratos de Domínio (`LLMConfig`, `Tenant`, `ITenantRepository`)
-- [x] Exportar `VALID_LLM_PROVIDERS` e type guard `isValidLLMProvider` em `src/domain/LLMConfig.ts`
-- [x] Adicionar propriedade opcional `fallbackLlmConfig?: LLMConfig` em `src/domain/Tenant.ts`
-- [x] Adicionar `updateLlmConfig(workspaceId: string, llmConfig: LLMConfig, fallbackLlmConfig?: LLMConfig | null): Promise<boolean>` em `src/domain/ports/ITenantRepository.ts`
-- [x] Validar `npm run build` sem erros de tipo
+### T1: Centralizar headers do GitHub Copilot (`CopilotHeaders.ts`)
+- [x] Criar `src/infrastructure/llm/CopilotHeaders.ts` com versões atualizadas (`Editor-Version`, `Editor-Plugin-Version`, `User-Agent`), suporte a override via `GITHUB_COPILOT_EDITOR_VERSION` / `GITHUB_COPILOT_PLUGIN_VERSION` e helpers incluindo `X-Initiator: 'user' | 'agent'`
+- [x] Refatorar `src/infrastructure/llm/CopilotTokenService.ts`, `src/infrastructure/llm/CopilotModelCatalogService.ts` e `src/infrastructure/llm/CopilotAdapter.ts` para reutilizar `CopilotHeaders.ts` (removendo duplicação)
+- [x] Validar `npx vitest run src/infrastructure/llm/CopilotTokenService.test.ts`
 
-### T1.2: Criptografia, Mascaramento e `updateLlmConfig` no `TenantRepository`
-- [x] Implementar criptografia/descriptografia AES-256-GCM (contexto HKDF `'llm'`) para `llmConfig.apiKey` e `fallbackLlmConfig.apiKey` em `src/repositories/TenantRepository.ts`, mantendo retrocompatibilidade para chaves legadas em texto plano
-- [x] Mascarar `llmConfig.apiKey` e `fallbackLlmConfig.apiKey` em `findByWorkspaceIdSafe`
-- [x] Implementar `updateLlmConfig` atômico via `$set`/`$unset` preservando `mcpConfig` e `mcpServers`
-- [x] Atualizar/adicionar testes unitários em `src/repositories/TenantRepository.test.ts` e validar `npx vitest run src/repositories/TenantRepository.test.ts`
+### T2: Evoluir `CopilotModelCatalogService` (metadados, elegibilidade e lookup)
+- [x] Preservar `supportedEndpoints?: string[]` (de `supported_endpoints`) e `policyState?: string` (de `policy.state`) em `CopilotModelSummary`
+- [x] Endurecer `isEligibleCopilotModel`: exigir `capabilities.type === 'chat'`, `capabilities.supports.tool_calls === true`, `modelPickerEnabled === true`, `policyState` ausente ou `'enabled'`, e (quando `supportedEndpoints` vier preenchido) conter `/chat/completions` ou `/responses`
+- [x] Exportar interface `ICopilotModelCatalog` e implementar `getModelById(workspaceId, modelId): Promise<CopilotModelSummary | null>` reaproveitando o cache Redis
+- [x] Atualizar testes em `src/infrastructure/llm/CopilotModelCatalogService.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotModelCatalogService.test.ts src/usecases/UpdateWorkspaceLlmConfigUseCase.test.ts`
 
 ---
 
-## Fase 2 — Catálogo Elegível do Copilot (`P0`)
+## Fase 2 — Estratégias de Execução & Roteamento de Protocolo (`P1`)
 
-**Depende de:** Nenhuma (paralelizável com Fase 1)  
+**Depende de:** Fase 1  
 **Status:** Concluída ✅
 
-### T2.1: Filtro Estrito (`chat` + `tool_calls`) e Cache Curto no Redis
-- [x] Criar helper `isEligibleCopilotModel` exigindo `capabilities.type === 'chat'` e `capabilities.supports.tool_calls === true` em `src/infrastructure/llm/CopilotModelCatalogService.ts`
-- [x] Filtrar `listModels(workspaceId)` para retornar apenas modelos elegíveis
-- [x] Adicionar cache opcional curto no Redis (`copilot:models:{workspaceId}`, TTL `60s`) e método `invalidateCache(workspaceId)` (injetando Redis no `src/config/container.ts`)
-- [x] Atualizar/adicionar testes unitários em `src/infrastructure/llm/CopilotModelCatalogService.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotModelCatalogService.test.ts`
+### T3: Extrair estratégia `/chat/completions`
+- [x] Criar `src/infrastructure/llm/CopilotExecutionStrategy.ts` com contrato `ICopilotExecutionStrategy` e tipo `CopilotEndpointType` (`'/chat/completions' | '/responses'`)
+- [x] Extrair lógica de `/chat/completions` do `CopilotAdapter` para `src/infrastructure/llm/CopilotChatCompletionsStrategy.ts`
+- [x] Criar testes unitários em `src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts`
+
+### T4: Implementar estratégia `/responses` (OpenAI Responses API)
+- [x] Criar `src/infrastructure/llm/CopilotResponsesStrategy.ts` usando `client.responses.create` (`openai@^6.49.0`), consolidando mensagens `system` em `instructions`, mapeando `user`/`assistant` em `input` e traduzindo `tools` MCP para o formato flat da Responses API
+- [x] Mapear retorno `function_call` → `LLMResponse` (`type: 'tool_call'`), `output_text` → `LLMResponse` (`type: 'text'`) e `usage` (`input_tokens`, `output_tokens`, `total_tokens`)
+- [x] Criar testes unitários em `src/infrastructure/llm/CopilotResponsesStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotResponsesStrategy.test.ts`
+
+### T5: Integrar roteamento de protocolo no `CopilotAdapter`
+- [x] Injetar `modelCatalog?: ICopilotModelCatalog` no `CopilotAdapter` e selecionar estratégia com base em `supportedEndpoints` (`/responses` vs `/chat/completions`)
+- [x] Implementar fallback defensivo (1 tentativa via `/responses` caso `/chat/completions` retorne `400` com `unsupported_api_for_model`/`model_not_supported` sem metadado prévio de endpoint), mantendo retry único em `401` e `X-Initiator` dinâmico
+- [x] Atualizar testes em `src/infrastructure/llm/CopilotAdapter.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotAdapter.test.ts`
+
+### T6: Conectar `CopilotModelCatalogService` na `LLMFactory` e no `container.ts`
+- [x] Adicionar `configureCopilotModelCatalog` / `resetCopilotModelCatalog` e `options.copilotModelCatalog` em `src/infrastructure/llm/LLMFactory.ts`, injetando o catálogo no `CopilotAdapter`
+- [x] Registrar `copilotModelCatalogService` na `LLMFactory` em `src/config/container.ts`
+- [x] Atualizar testes em `src/infrastructure/llm/LLMFactory.test.ts` e validar `npx vitest run src/infrastructure/llm/LLMFactory.test.ts`
 
 ---
 
-## Fase 3 — Casos de Uso & Fallback Automático (`P0` + `P1`)
+## Fase 3 — Observabilidade de Erros LLM (`P2`)
 
-**Depende de:** Fase 1 e Fase 2  
+**Depende de:** Fase 2  
 **Status:** Concluída ✅
 
-### T3.1: `GetWorkspaceLlmConfigUseCase`
-- [x] Criar `src/usecases/GetWorkspaceLlmConfigUseCase.ts` retornando DTO seguro (`provider`, `model`, `hasApiKey`, `maskedApiKey`, `fallbackLlmConfig` resumido e `copilotConnected`) sem expor chaves reais
-- [x] Criar testes unitários em `src/usecases/GetWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK, Copilot + fallback e tenant inexistente (`404`)
-
-### T3.2: `UpdateWorkspaceLlmConfigUseCase`
-- [x] Criar `src/usecases/UpdateWorkspaceLlmConfigUseCase.ts` validando `provider` e `model`
-- [x] Implementar regra Copilot: exigir conexão (`412`), validar `model` na lista elegível (`400` se ausente/inelegível) e preservar `tenant.llmConfig` anterior em `fallbackLlmConfig` somente quando o provedor anterior não for `'github-copilot'`
-- [x] Implementar regra BYOK: exigir `apiKey` ou reaproveitar chave salva do mesmo provedor (ou do `fallbackLlmConfig` ao retornar do Copilot), limpando `fallbackLlmConfig` ao sair do Copilot
-- [x] Criar testes unitários em `src/usecases/UpdateWorkspaceLlmConfigUseCase.test.ts` cobrindo BYOK→Copilot, Copilot→Copilot preservando fallback, Copilot→BYOK, modelos inelegíveis (`400`), desconectado (`412`) e tenant inexistente (`404`)
-
-### T3.3: `DisconnectCopilotUseCase`
-- [x] Criar `src/usecases/DisconnectCopilotUseCase.ts` com erro tipado `CopilotDisconnectConflictError` (`409 Conflict`) quando ativo em `'github-copilot'` sem `fallbackLlmConfig`
-- [x] Implementar desconexão + `catalogService.invalidateCache(workspaceId)` + restauração automática de `fallbackLlmConfig` para `llmConfig` (limpando `fallbackLlmConfig`) quando aplicável
-- [x] Criar testes unitários em `src/usecases/DisconnectCopilotUseCase.test.ts` cobrindo `409` sem fallback, fallback automático aplicado e desconexão com outro provedor ativo
-
----
-
-## Fase 4 — Camada HTTP, RBAC, DI e Documentação (`P1` + `P2`)
-
-**Depende de:** Fase 3  
-**Status:** Concluída ✅
-
-### T4.1: Controllers, Rotas com RBAC `Role.ADMIN` e Wiring no Container
-- [x] Criar `src/controllers/WorkspaceLlmConfigController.ts` para `GET` e `PATCH /api/llm/:workspaceId/config`
-- [x] Atualizar `src/controllers/CopilotAuthController.ts` para delegar `disconnect` ao `DisconnectCopilotUseCase` e mapear `CopilotDisconnectConflictError` para `409 Conflict`
-- [x] Atualizar `src/api/llmRouter.ts` registrando `GET /llm/:workspaceId/config` e `PATCH /llm/:workspaceId/config` (com `authMiddleware`, `tenantRateLimiter`, `tenantGuard('workspaceId')`, `requireRole(Role.ADMIN)` no `PATCH` e `auditLogger`)
-- [x] Atualizar `src/config/container.ts` e `src/app.ts` com o wiring das novas dependências
-- [x] Criar/atualizar testes em `WorkspaceLlmConfigController.test.ts`, `CopilotAuthController.test.ts`, `src/api/llmRouter.test.ts` (incluindo `403` para `Role.OPERATOR` no `PATCH`) e `src/api/copilotAuthRouter.test.ts`
-
-### T4.2: Validação dos Workers (`P2`) e Atualização de `docs/api.md`
-- [x] Validar via testes que `ProcessAgentResponseUse`, `MemoryPromotionWorker` e `EvaluationWorker` consomem imediatamente o `tenant.llmConfig` atualizado com `{ workspaceId }`
-- [x] Atualizar `docs/api.md` documentando `GET /api/llm/:workspaceId/config`, `PATCH /api/llm/:workspaceId/config`, o filtro de elegibilidade em `GET /api/llm/copilot/:workspaceId/models` e o comportamento `409`/fallback em `DELETE /api/auth/copilot/:workspaceId`
+### T7: Enriquecer logs de erro no `AgentHarness` e `CopilotAdapter`
+- [x] Incluir `provider: input.llmProvider.providerName` e `model: input.llmProvider.modelName` no `log.error` de `src/harness/AgentHarness.ts`
+- [x] Logar `model`, `endpoint` e `code` do erro upstream no `src/infrastructure/llm/CopilotAdapter.ts`
+- [x] Validar `npx vitest run src/harness/AgentHarness.test.ts src/infrastructure/llm/CopilotAdapter.test.ts`
+- [x] Escrever em `docs/release-notes-copilot-model-routing.md` um Release Notes sobre a correção e implementação de melhorias dessa tarefa.
 
 ---
 
 ## Fase X — Verificação Final
 
-**Depende de:** Fase 4  
+**Depende de:** Fase 3  
 **Status:** Concluída ✅
 
-- [x] Executar `npm run build` e `npm run test:unit` (100% verdes)
-- [x] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`) e validação de API (`python .agents/skills/api-patterns/scripts/api_validator.py .`)
-- [x] Executar validação ponta a ponta (suíte E2E HTTP in-process em `llmRouter.test.ts`/`copilotAuthRouter.test.ts` + testes dos workers): Device Flow → `GET /models` (só `chat` + `tool_calls: true`) → `PATCH /config` (`403` como `operator`, `200` como `admin`) → consumo nos workers → `DELETE /auth/copilot/:workspaceId` confirmando fallback automático (e `409` sem fallback)
-- [x] Atualizar status final em `docs/workspace-llm-config.md` (`PHASE X COMPLETE`)
-- [x] Escrever um release notes em `docs\release-notes-workspace-llm-config.md`
+- [x] Confirmar desenvolvimento em branch dedicada (`fix/copilot-model-routing`)
+- [x] Executar `npm run build` sem erros de compilação
+- [x] Executar `npm run test:unit` (100% verdes — 113 arquivos / 1049 testes)
+- [x] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`)
+- [x] Validar ponta a ponta (E2E in-process em `llmRouter.test.ts` + `CopilotAdapter.test.ts`): `GET /api/llm/copilot/models` sem modelos `modelPickerEnabled: false` (`kimi-k3-base`, `kimi-k3-copilot`, `albatross`, `hawk-*`) e inferência + tool calling funcionando em `claude-haiku-5.5` (`/chat/completions`) e `gpt-6.1-sol` (`/responses`)
+- [x] Marcar `PHASE X COMPLETE` em [docs/copilot-model-routing.md](docs/copilot-model-routing.md)
 
 ---
 
 ## Histórico de Fases Anteriores Concluídas
+
+<details>
+<summary><b>API Unificada de Configuração LLM por Workspace (github-copilot & BYOK) — Concluída ✅</b></summary>
+
+- [x] Fase 1 — Domínio e Persistência Segura (`LLMConfig`, `Tenant.fallbackLlmConfig`, criptografia/mascaramento AES-256-GCM e `updateLlmConfig` atômico no `TenantRepository`)
+- [x] Fase 2 — Catálogo Elegível do Copilot (`isEligibleCopilotModel` para `chat` + `tool_calls` e cache curto no Redis em `CopilotModelCatalogService`)
+- [x] Fase 3 — Casos de Uso & Fallback Automático (`GetWorkspaceLlmConfigUseCase`, `UpdateWorkspaceLlmConfigUseCase`, `DisconnectCopilotUseCase` com `409 Conflict` e restauração automática de fallback)
+- [x] Fase 4 — Camada HTTP, RBAC `Role.ADMIN`, DI no `container.ts`/`app.ts`, validação dos workers e documentação em `docs/api.md`
+- [x] Fase X — Build, testes unitários/E2E HTTP, auditorias de segurança/API e fechamento
+- [x] Documentos consolidados: [docs/workspace-llm-config.md](docs/workspace-llm-config.md) | [docs/release-notes-workspace-llm-config.md](docs/release-notes-workspace-llm-config.md)
+</details>
 
 <details>
 <summary><b>Fase 13 (Roadmap 6.5): Separação Execução vs. Resolução (AgentHarness) — Concluída ✅</b></summary>
