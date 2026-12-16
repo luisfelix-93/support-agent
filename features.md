@@ -58,10 +58,33 @@ O sistema implementa uma camada de abstração unificada (`ILLMProvider`) que pe
 | **Anthropic** | `claude-3-5-sonnet`, `claude-3-opus`, `claude-3-haiku` | Anthropic SDK oficial (Messages API com tool use) |
 | **DeepSeek** | `deepseek-chat` (V3), `deepseek-reasoner` (R1) | OpenAI Compatible API via `baseURL` |
 | **Google Gemini** | `gemini-1.5-pro`, `gemini-1.5-flash` | Google Generative AI SDK |
-| **GitHub Copilot** | Modelos disponíveis na assinatura Copilot do workspace (ex.: `gpt-4o`, `claude-3.5-sonnet`, etc. via catálogo dinâmico) | OAuth Device Flow + Token Exchange + OpenAI Compatible API (`api.githubcopilot.com`) |
+| **GitHub Copilot** | Catálogo dinâmico filtrado da assinatura Copilot do workspace (ex.: `claude-haiku-5.5`, `claude-sonnet-5.5`, `gpt-6.1-sol`, `gpt-5.3-codex`, `kimi-k3`, `gpt-4o`) | OAuth Device Flow + SSE + Token Exchange + Roteamento Multi-Protocolo (`/chat/completions` & `/responses` em `api.githubcopilot.com`) |
 
-- **Troca Transparente**: A configuração do provedor, modelo e chave de API é definida por `tenantId` no MongoDB, sem necessidade de reiniciar a aplicação.
-- **Tradução Automática de Ferramentas**: O Harness converte esquemas de ferramentas MCP para o formato nativo de function calling de cada provedor (ex: OpenAI `tools` vs Anthropic `tools`).
+- **Troca Transparente**: A configuração do provedor, modelo e chave de API é definida dinamicamente por `workspaceId` no MongoDB, refletindo imediatamente no atendimento e nos workers (`ProcessAgentResponseUse`, `MemoryPromotionWorker` e `EvaluationWorker`) sem reiniciar a aplicação.
+- **Tradução Automática de Ferramentas**: O sistema converte esquemas de ferramentas MCP para o formato nativo de function calling de cada provedor e protocolo (OpenAI Chat Completions `tools`, OpenAI Responses API `tools` flat com `strict: false`, Anthropic `tools` e Gemini).
+
+### 2.1. Integração Nativa GitHub Copilot & Roteamento Multi-Protocolo
+- **Autenticação OAuth Device Flow + SSE (`GitHubDeviceAuthService` & `CopilotTokenService`)**:
+  - Fluxo nativo sem proxy externo (`POST /api/auth/copilot/:workspaceId/device`) com sessão temporária no Redis (`copilot:device:{sessionId}`), acompanhamento em tempo real via Server-Sent Events (`GET .../events`) e fallback REST (`GET .../status`).
+  - Persistência criptografada do `githubAccessToken` por workspace (`copilot_auths`) e troca automática pelo token de sessão de curta duração do Copilot com cache no Redis (`copilot:token:{workspaceId}`) e renovação transparente em `401`.
+- **Catálogo Elegível Estrito (`CopilotModelCatalogService`)**:
+  - Consulta `GET /api/llm/copilot/:workspaceId/models` com cache curto no Redis (`copilot:models:{workspaceId}`, TTL `60s` e timeout de proteção de `500ms`) e validação anti-SSRF do `apiEndpoint` (`https://*.githubcopilot.com`, `redirect: 'error'`).
+  - Filtra estritamente modelos prontos para uso no agente: exige `modelPickerEnabled === true`, `capabilities.type === 'chat'`, `capabilities.supports.tool_calls === true`, `policy.state` permitido (`'enabled'` ou ausente) e endpoint suportado (`/chat/completions` ou `/responses`), bloqueando modelos internos/experimentais (`modelPickerEnabled: false`).
+- **Roteamento Automático `/chat/completions` vs. `/responses` (`CopilotAdapter`)**:
+  - Seleciona automaticamente a estratégia de execução com base nos `supportedEndpoints` do modelo no catálogo (`ICopilotModelCatalog.getModelById`):
+    - **`CopilotChatCompletionsStrategy` (`/chat/completions`)**: atende modelos compatíveis com Chat Completions tradicional (ex.: `claude-haiku-5.5`, `kimi-k3`, `gpt-4o`).
+    - **`CopilotResponsesStrategy` (`/responses`)**: atende modelos da geração GPT-5.x/GPT-6.x e Codex (ex.: `gpt-6.1-sol`, `gpt-5.6-sol`, `gpt-5.3-codex`) via OpenAI Responses API, consolidando mensagens `system` em `instructions`, mapeando `user`/`assistant` em `input` e extraindo `function_call`, `output_text` e `usage`.
+  - **Fallback Defensivo & Sanitização**: executa no máximo 1 fallback reativo de `/chat/completions` para `/responses` caso a API retorne HTTP `400` (`unsupported_api_for_model` ou `model_not_supported`) na ausência de metadado prévio de endpoint, e sanitiza recursivamente argumentos JSON de `tool_call` contra *prototype pollution* (`__proto__`, `constructor`, `prototype`).
+- **Headers Centralizados (`CopilotHeaders`)**:
+  - Unifica `Editor-Version`, `Editor-Plugin-Version`, `User-Agent`, `Copilot-Integration-Id` e `X-Initiator` (`'user'` vs `'agent'` conforme o papel da última mensagem do contexto).
+  - Suporta overrides operacionais via `GITHUB_COPILOT_EDITOR_VERSION` e `GITHUB_COPILOT_PLUGIN_VERSION` com sanitização contra caracteres de controle ASCII (prevenção de *header injection*).
+
+### 2.2. API Unificada de Configuração LLM por Workspace & Fallback Automático
+- **Consulta e Atualização (`GET` / `PATCH /api/llm/:workspaceId/config`)**:
+  - Consulta segura para membros do workspace sem jamais expor chaves reais (`hasApiKey`, `maskedApiKey`, resumo de `fallbackLlmConfig` e `copilotConnected`), e mutação restrita a `Role.ADMIN` com rejeição de placeholders mascarados (`****` / `***...`).
+- **Preservação e Restauração de Fallback BYOK**:
+  - Ao migrar de um provedor BYOK para `github-copilot`, o provedor anterior e sua chave criptografada são preservados em `fallbackLlmConfig` (mantidos intactos em trocas subsequentes entre modelos Copilot).
+  - Na desconexão (`DELETE /api/auth/copilot/:workspaceId`), restaura automaticamente `fallbackLlmConfig` como configuração ativa e invalida os caches do Copilot; caso o workspace esteja ativo em `github-copilot` sem fallback configurado, bloqueia a operação com `409 Conflict` para evitar indisponibilidade do agente.
 
 ---
 
@@ -145,7 +168,7 @@ O sistema avalia a qualidade de suas próprias respostas sem necessidade de inte
 ## 7. Segurança, RBAC e Isolamento Multi-Tenant
 
 - **Isolamento de Dados Estrito**:
-  - Todas as coleções do MongoDB (`tenants`, `memories`, `agent_runs`, `evaluations`, `chat_configs`) possuem particionamento obrigatório por `tenantId` / `workspaceId`.
+  - Todas as coleções do MongoDB (`tenants`, `memories`, `agent_runs`, `evaluations`, `chat_configs`, `copilot_auths`) possuem particionamento obrigatório por `tenantId` / `workspaceId`.
   - Chaves do Redis isoladas com prefixos por workspace.
 - **Autenticação Dupla**:
   - Usuários e operadores autenticam-se via Bearer Token **JWT**.
@@ -154,8 +177,8 @@ O sistema avalia a qualidade de suas próprias respostas sem necessidade de inte
   - `admin`: Gerenciamento completo de tenants, usuários, credenciais e configurações de segurança.
   - `operator`: Acesso a dashboards analíticos, consulta a runs de agentes e triggering de avaliações.
   - `viewer`: Consulta apenas-leitura a relatórios e métricas de desempenho.
-- **Criptografia em Repouso**:
-  - Credenciais de chat (Tokens de bot, signing secrets) são criptografadas antes de serem salvas no MongoDB usando **AES-256-GCM**.
+- **Criptografia em Repouso com Isolamento HKDF**:
+  - Credenciais sensíveis (tokens de bot/signing secrets de chat, chaves `apiKey` de provedores LLM ativos e de `fallbackLlmConfig`, chaves de servidores MCP e `githubAccessToken` do GitHub Copilot) são criptografadas no MongoDB com **AES-256-GCM** utilizando derivação de chave isolada por contexto HKDF (`'copilot'`, `'llm'`, `'mcp'`, etc.).
 - **Segurança de Credenciais**:
   - Senhas de usuários utilizam algoritmos modernos de derivação de chave com salt (Argon2id/bcrypt).
 
@@ -188,6 +211,7 @@ O sistema avalia a qualidade de suas próprias respostas sem necessidade de inte
 - **Logs Estruturados Pino**:
   - Saída nativa em formato JSON com carimbo de tempo ISO.
   - Injeção automática de `trace_id`, `span_id`, `correlationId`, `runId`, `callId` e `tenantId` para correlação no **Grafana Loki**.
+  - Diagnóstico enriquecido de falhas de inferência LLM (`provider`, `model`, `endpoint` `/chat/completions` vs `/responses`, `status` HTTP e `code` upstream) no `AgentHarness` e `CopilotAdapter`, sem exposição de tokens ou headers de autenticação.
 - **Tracing Distribuído OpenTelemetry**:
   - Exportação OTLP para o **Grafana Tempo**.
   - Rastreamento ponta a ponta desde o recebimento do webhook até o despacho da mensagem de resposta.
