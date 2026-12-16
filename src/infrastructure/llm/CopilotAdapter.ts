@@ -11,12 +11,26 @@ import { CopilotResponsesStrategy } from './CopilotResponsesStrategy.js';
 
 const log = logger.child({ module: 'CopilotAdapter' });
 
+function extractUpstreamErrorDetails(err: unknown): { status?: number; code?: string } {
+    const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : undefined;
+    const rawCode = (err as any)?.code ?? (err as any)?.error?.code;
+    const code = typeof rawCode === 'string' && rawCode.trim().length > 0 ? rawCode.trim() : undefined;
+
+    return {
+        ...(status !== undefined ? { status } : {}),
+        ...(code !== undefined ? { code } : {}),
+    };
+}
+
 function isUnsupportedChatEndpointError(err: unknown): boolean {
-    if ((err as { status?: number })?.status !== 400) {
+    const { status, code } = extractUpstreamErrorDetails(err);
+    if (status !== 400) {
         return false;
     }
 
-    const code = (err as any)?.code ?? (err as any)?.error?.code;
     return code === 'unsupported_api_for_model' || code === 'model_not_supported';
 }
 
@@ -52,10 +66,31 @@ export class CopilotAdapter implements ILLMProvider {
                     { workspaceId: this.workspaceId, model: this.model, fromEndpoint: endpoint, toEndpoint: '/responses' },
                     'Modelo rejeitado em /chat/completions sem metadado de endpoint; tentando fallback para /responses.'
                 );
-                return await this.executeWithAuthRetry('/responses', context, tools);
+                try {
+                    return await this.executeWithAuthRetry('/responses', context, tools);
+                } catch (fallbackErr) {
+                    this.logUpstreamFailure('/responses', fallbackErr);
+                    throw fallbackErr;
+                }
             }
+            this.logUpstreamFailure(endpoint, err);
             throw err;
         }
+    }
+
+    private logUpstreamFailure(endpoint: CopilotEndpointType, err: unknown): void {
+        const { status, code } = extractUpstreamErrorDetails(err);
+        log.error(
+            {
+                workspaceId: this.workspaceId,
+                model: this.model,
+                endpoint,
+                ...(status !== undefined ? { status } : {}),
+                ...(code !== undefined ? { code } : {}),
+                errorMessage: err instanceof Error ? err.message : String(err),
+            },
+            'Erro na chamada upstream ao GitHub Copilot.'
+        );
     }
 
     private async resolveEndpoint(): Promise<{

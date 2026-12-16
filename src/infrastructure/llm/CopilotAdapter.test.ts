@@ -5,10 +5,30 @@ import type { ICopilotModelCatalog } from './CopilotModelCatalogService.js';
 import { ChatContext } from '../../domain/ChatContext.js';
 import { Message } from '../../domain/Message.js';
 
-const { mockChatCreate, mockResponsesCreate, openAIConstructorArgs } = vi.hoisted(() => ({
-    mockChatCreate: vi.fn(),
-    mockResponsesCreate: vi.fn(),
-    openAIConstructorArgs: [] as Array<Record<string, unknown>>,
+const { mockChatCreate, mockResponsesCreate, openAIConstructorArgs, mockLogError, mockLogWarn, mockLogger } =
+    vi.hoisted(() => {
+        const logError = vi.fn();
+        const logWarn = vi.fn();
+        const loggerObj: any = {
+            info: vi.fn(),
+            warn: logWarn,
+            debug: vi.fn(),
+            error: logError,
+            child: vi.fn(),
+        };
+        loggerObj.child.mockReturnValue(loggerObj);
+        return {
+            mockChatCreate: vi.fn(),
+            mockResponsesCreate: vi.fn(),
+            openAIConstructorArgs: [] as Array<Record<string, unknown>>,
+            mockLogError: logError,
+            mockLogWarn: logWarn,
+            mockLogger: loggerObj,
+        };
+    });
+
+vi.mock('../../config/logger.js', () => ({
+    logger: mockLogger,
 }));
 
 vi.mock('openai', () => ({
@@ -450,6 +470,196 @@ describe('CopilotAdapter', () => {
                 type: 'text',
                 content: 'Sucesso após 401 em /responses',
             });
+            expect(mockLogError).not.toHaveBeenCalled();
+        });
+
+        it('deve executar claude-haiku-5.5 via /chat/completions e gpt-6.1-sol via /responses com tool calling', async () => {
+            const catalogEntries = new Map([
+                [
+                    'claude-haiku-5.5',
+                    {
+                        id: 'claude-haiku-5.5',
+                        name: 'Claude Haiku 5.5',
+                        modelPickerEnabled: true,
+                        policyState: 'enabled',
+                        supportedEndpoints: ['/chat/completions'],
+                    },
+                ],
+                [
+                    'gpt-6.1-sol',
+                    {
+                        id: 'gpt-6.1-sol',
+                        name: 'GPT-6.1 Sol',
+                        modelPickerEnabled: true,
+                        policyState: 'enabled',
+                        supportedEndpoints: ['/responses'],
+                    },
+                ],
+            ]);
+            const modelCatalog = createModelCatalogMock(async (_ws, modelId) => catalogEntries.get(modelId) ?? null);
+            const mcpTools = [
+                {
+                    name: 'query_pods',
+                    description: 'Lista pods',
+                    inputSchema: { type: 'object', properties: { namespace: { type: 'string' } } },
+                },
+            ];
+
+            const haikuAdapter = new CopilotAdapter('ws-1', 'claude-haiku-5.5', tokenServiceMock, modelCatalog);
+            mockChatCreate.mockResolvedValueOnce({
+                choices: [
+                    {
+                        message: {
+                            tool_calls: [
+                                {
+                                    id: 'call_haiku',
+                                    type: 'function',
+                                    function: {
+                                        name: 'query_pods',
+                                        arguments: JSON.stringify({ namespace: 'prod' }),
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            });
+            const haikuRes = await haikuAdapter.generateResponse(
+                new ChatContext('t-1', 'ws-1', [new Message('m-1', 'user', 'Liste pods')]),
+                mcpTools
+            );
+            expect(haikuRes.type).toBe('tool_call');
+            if (haikuRes.type === 'tool_call') {
+                expect(haikuRes.tool.name).toBe('query_pods');
+                expect(haikuRes.tool.parameters).toEqual({ namespace: 'prod' });
+            }
+            expect(mockChatCreate).toHaveBeenCalledTimes(1);
+            expect(mockResponsesCreate).not.toHaveBeenCalled();
+
+            const solAdapter = new CopilotAdapter('ws-1', 'gpt-6.1-sol', tokenServiceMock, modelCatalog);
+            mockResponsesCreate.mockResolvedValueOnce({
+                output: [
+                    {
+                        type: 'function_call',
+                        call_id: 'call_sol',
+                        name: 'query_pods',
+                        arguments: JSON.stringify({ namespace: 'staging' }),
+                    },
+                ],
+            });
+            const solRes = await solAdapter.generateResponse(
+                new ChatContext('t-2', 'ws-1', [new Message('m-2', 'user', 'Liste pods staging')]),
+                mcpTools
+            );
+            expect(solRes.type).toBe('tool_call');
+            if (solRes.type === 'tool_call') {
+                expect(solRes.tool.name).toBe('query_pods');
+                expect(solRes.tool.parameters).toEqual({ namespace: 'staging' });
+            }
+            expect(mockResponsesCreate).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('Error Observability Logging (T7)', () => {
+        it('deve logar model, endpoint, status e code sem vazar tokens quando ocorrer erro upstream sem fallback', async () => {
+            const modelCatalog: ICopilotModelCatalog = {
+                listModels: vi.fn().mockResolvedValue([]),
+                getModelById: vi.fn().mockResolvedValue({
+                    id: 'gpt-4o',
+                    name: 'GPT-4o',
+                    supportedEndpoints: ['/chat/completions'],
+                }),
+                invalidateCache: vi.fn().mockResolvedValue(undefined),
+            };
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock, modelCatalog);
+            mockChatCreate.mockRejectedValueOnce(
+                Object.assign(new Error('400 The requested model is not supported.'), {
+                    status: 400,
+                    code: 'model_not_supported',
+                })
+            );
+
+            await expect(
+                adapter.generateResponse(new ChatContext('t-1', 'ws-1', [new Message('m-1', 'user', 'Oi')]))
+            ).rejects.toThrow('400 The requested model is not supported.');
+
+            expect(mockLogError).toHaveBeenCalledTimes(1);
+            expect(mockLogError).toHaveBeenCalledWith(
+                {
+                    workspaceId: 'ws-1',
+                    model: 'gpt-4o',
+                    endpoint: '/chat/completions',
+                    status: 400,
+                    code: 'model_not_supported',
+                    errorMessage: '400 The requested model is not supported.',
+                },
+                'Erro na chamada upstream ao GitHub Copilot.'
+            );
+            expect(JSON.stringify(mockLogError.mock.calls)).not.toContain('copilot-session-token-1');
+        });
+
+        it('deve logar endpoint /responses quando o fallback reativo também falhar', async () => {
+            const adapter = new CopilotAdapter('ws-1', 'gpt-6.1-sol', tokenServiceMock);
+            mockChatCreate.mockRejectedValueOnce(
+                Object.assign(new Error('Unsupported'), {
+                    status: 400,
+                    code: 'model_not_supported',
+                })
+            );
+            mockResponsesCreate.mockRejectedValueOnce(
+                Object.assign(new Error('Internal error'), {
+                    status: 500,
+                    error: { code: 'upstream_failure' },
+                })
+            );
+
+            await expect(
+                adapter.generateResponse(new ChatContext('t-1', 'ws-1', [new Message('m-1', 'user', 'Oi')]))
+            ).rejects.toThrow('Internal error');
+
+            expect(mockLogWarn).toHaveBeenCalledTimes(1);
+            expect(mockLogError).toHaveBeenCalledTimes(1);
+            expect(mockLogError).toHaveBeenCalledWith(
+                {
+                    workspaceId: 'ws-1',
+                    model: 'gpt-6.1-sol',
+                    endpoint: '/responses',
+                    status: 500,
+                    code: 'upstream_failure',
+                    errorMessage: 'Internal error',
+                },
+                'Erro na chamada upstream ao GitHub Copilot.'
+            );
+        });
+
+        it('não deve emitir log.error quando retry 401 ou fallback para /responses obtiver sucesso', async () => {
+            const adapter = new CopilotAdapter('ws-1', 'gpt-6.1-sol', tokenServiceMock);
+            mockChatCreate.mockRejectedValueOnce(
+                Object.assign(new Error('Unsupported API'), {
+                    status: 400,
+                    code: 'unsupported_api_for_model',
+                })
+            );
+            mockResponsesCreate.mockResolvedValueOnce({ output_text: 'Ok via fallback' });
+
+            const result = await adapter.generateResponse(
+                new ChatContext('t-1', 'ws-1', [new Message('m-1', 'user', 'Oi')])
+            );
+
+            expect(result).toEqual({ type: 'text', content: 'Ok via fallback' });
+            expect(mockLogError).not.toHaveBeenCalled();
+
+            mockChatCreate
+                .mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }))
+                .mockResolvedValueOnce({ choices: [{ message: { content: 'Ok após 401' } }] });
+
+            const adapter401 = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
+            const result401 = await adapter401.generateResponse(
+                new ChatContext('t-2', 'ws-1', [new Message('m-2', 'user', 'Oi')])
+            );
+
+            expect(result401).toEqual({ type: 'text', content: 'Ok após 401' });
+            expect(mockLogError).not.toHaveBeenCalled();
         });
     });
 });

@@ -1,5 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AgentHarness, getToolCallSignature } from './AgentHarness.js';
+
+const { mockLogError, mockLogger } = vi.hoisted(() => {
+    const logError = vi.fn();
+    const loggerObj: any = {
+        info: vi.fn(),
+        warn: vi.fn(),
+        debug: vi.fn(),
+        error: logError,
+        child: vi.fn(),
+    };
+    loggerObj.child.mockReturnValue(loggerObj);
+    return { mockLogError: logError, mockLogger: loggerObj };
+});
+
+vi.mock('../config/logger.js', () => ({
+    logger: mockLogger,
+}));
 import { InfrastructureToolDeduplicationStrategy } from '../domain/workflows/InfrastructureToolDeduplicationStrategy.js';
 import { ChatContext } from '../domain/ChatContext.js';
 import { Message } from '../domain/Message.js';
@@ -1062,6 +1079,41 @@ describe('AgentHarness', () => {
             expect(cancelledResult.status).toBe('cancelled');
             expect(cancelledResult.partial).toBe(true);
             expect(cancelledResult.correlationId).toBe('corr-cancel');
+        });
+
+        it('deve incluir provider e model no log.error quando ocorrer falha na chamada LLM', async () => {
+            mockLogError.mockClear();
+            const { llmProvider, mcpClient } = makeMocks();
+            (llmProvider as any).providerName = 'github-copilot';
+            (llmProvider as any).modelName = 'gpt-6.1-sol';
+
+            const llmError = Object.assign(new Error('400 The requested model is not supported.'), {
+                status: 400,
+                code: 'model_not_supported',
+            });
+            vi.mocked(llmProvider.generateResponse).mockRejectedValueOnce(llmError);
+
+            const harness = new AgentHarness();
+            const result = await harness.run({
+                tenantId: 'tenant-1',
+                workspaceId: 'ws-1',
+                threadId: 'thread-err-1',
+                userMessage: 'Analisar falha',
+                context: new ChatContext('thread-err-1', 'ws-1'),
+                llmProvider,
+                mcpClient,
+            });
+
+            expect(result.status).toBe('failed');
+            expect(mockLogError).toHaveBeenCalledWith(
+                {
+                    err: llmError,
+                    durationMs: expect.any(Number),
+                    provider: 'github-copilot',
+                    model: 'gpt-6.1-sol',
+                },
+                'Erro durante a execução do Agent Harness.'
+            );
         });
     });
 });

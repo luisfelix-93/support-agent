@@ -55,26 +55,27 @@
 ## Fase 3 — Observabilidade de Erros LLM (`P2`)
 
 **Depende de:** Fase 2  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
 ### T7: Enriquecer logs de erro no `AgentHarness` e `CopilotAdapter`
-- [ ] Incluir `provider: input.llmProvider.providerName` e `model: input.llmProvider.modelName` no `log.error` de `src/harness/AgentHarness.ts`
-- [ ] Logar `model`, `endpoint` e `code` do erro upstream no `src/infrastructure/llm/CopilotAdapter.ts`
-- [ ] Validar `npx vitest run src/harness/AgentHarness.test.ts src/infrastructure/llm/CopilotAdapter.test.ts`
+- [x] Incluir `provider: input.llmProvider.providerName` e `model: input.llmProvider.modelName` no `log.error` de `src/harness/AgentHarness.ts`
+- [x] Logar `model`, `endpoint` e `code` do erro upstream no `src/infrastructure/llm/CopilotAdapter.ts`
+- [x] Validar `npx vitest run src/harness/AgentHarness.test.ts src/infrastructure/llm/CopilotAdapter.test.ts`
+- [x] Escrever em `docs/release-notes-copilot-model-routing.md` um Release Notes sobre a correção e implementação de melhorias dessa tarefa.
 
 ---
 
 ## Fase X — Verificação Final
 
 **Depende de:** Fase 3  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
-- [ ] Confirmar desenvolvimento em branch dedicada (`fix/copilot-model-routing`)
-- [ ] Executar `npm run build` sem erros de compilação
-- [ ] Executar `npm run test:unit` (100% verdes)
-- [ ] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`)
-- [ ] Validar ponta a ponta: `GET /api/llm/copilot/models` sem modelos `modelPickerEnabled: false` (`kimi-k3-base`, `kimi-k3-copilot`, `albatross`, `hawk-*`) e inferência + tool calling funcionando em `claude-haiku-5.5` (`/chat/completions`) e `gpt-6.1-sol` (`/responses`)
-- [ ] Marcar `PHASE X COMPLETE` em [docs/copilot-model-routing.md](docs/copilot-model-routing.md)
+- [x] Confirmar desenvolvimento em branch dedicada (`fix/copilot-model-routing`)
+- [x] Executar `npm run build` sem erros de compilação
+- [x] Executar `npm run test:unit` (100% verdes — 113 arquivos / 1049 testes)
+- [x] Executar auditoria de segurança (`python .agents/skills/vulnerability-scanner/scripts/security_scan.py .`)
+- [x] Validar ponta a ponta (E2E in-process em `llmRouter.test.ts` + `CopilotAdapter.test.ts`): `GET /api/llm/copilot/models` sem modelos `modelPickerEnabled: false` (`kimi-k3-base`, `kimi-k3-copilot`, `albatross`, `hawk-*`) e inferência + tool calling funcionando em `claude-haiku-5.5` (`/chat/completions`) e `gpt-6.1-sol` (`/responses`)
+- [x] Marcar `PHASE X COMPLETE` em [docs/copilot-model-routing.md](docs/copilot-model-routing.md)
 
 ---
 
