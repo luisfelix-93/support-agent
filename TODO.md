@@ -28,27 +28,27 @@
 ## Fase 2 — Estratégias de Execução & Roteamento de Protocolo (`P1`)
 
 **Depende de:** Fase 1  
-**Status:** Pendente ⏳
+**Status:** Concluída ✅
 
 ### T3: Extrair estratégia `/chat/completions`
-- [ ] Criar `src/infrastructure/llm/CopilotExecutionStrategy.ts` com contrato `ICopilotExecutionStrategy` e tipo `CopilotEndpointType` (`'/chat/completions' | '/responses'`)
-- [ ] Extrair lógica de `/chat/completions` do `CopilotAdapter` para `src/infrastructure/llm/CopilotChatCompletionsStrategy.ts`
-- [ ] Criar testes unitários em `src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts`
+- [x] Criar `src/infrastructure/llm/CopilotExecutionStrategy.ts` com contrato `ICopilotExecutionStrategy` e tipo `CopilotEndpointType` (`'/chat/completions' | '/responses'`)
+- [x] Extrair lógica de `/chat/completions` do `CopilotAdapter` para `src/infrastructure/llm/CopilotChatCompletionsStrategy.ts`
+- [x] Criar testes unitários em `src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotChatCompletionsStrategy.test.ts`
 
 ### T4: Implementar estratégia `/responses` (OpenAI Responses API)
-- [ ] Criar `src/infrastructure/llm/CopilotResponsesStrategy.ts` usando `client.responses.create` (`openai@^6.49.0`), consolidando mensagens `system` em `instructions`, mapeando `user`/`assistant` em `input` e traduzindo `tools` MCP para o formato flat da Responses API
-- [ ] Mapear retorno `function_call` → `LLMResponse` (`type: 'tool_call'`), `output_text` → `LLMResponse` (`type: 'text'`) e `usage` (`input_tokens`, `output_tokens`, `total_tokens`)
-- [ ] Criar testes unitários em `src/infrastructure/llm/CopilotResponsesStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotResponsesStrategy.test.ts`
+- [x] Criar `src/infrastructure/llm/CopilotResponsesStrategy.ts` usando `client.responses.create` (`openai@^6.49.0`), consolidando mensagens `system` em `instructions`, mapeando `user`/`assistant` em `input` e traduzindo `tools` MCP para o formato flat da Responses API
+- [x] Mapear retorno `function_call` → `LLMResponse` (`type: 'tool_call'`), `output_text` → `LLMResponse` (`type: 'text'`) e `usage` (`input_tokens`, `output_tokens`, `total_tokens`)
+- [x] Criar testes unitários em `src/infrastructure/llm/CopilotResponsesStrategy.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotResponsesStrategy.test.ts`
 
 ### T5: Integrar roteamento de protocolo no `CopilotAdapter`
-- [ ] Injetar `modelCatalog?: ICopilotModelCatalog` no `CopilotAdapter` e selecionar estratégia com base em `supportedEndpoints` (`/responses` vs `/chat/completions`)
-- [ ] Implementar fallback defensivo (1 tentativa via `/responses` caso `/chat/completions` retorne `400` com `unsupported_api_for_model`/`model_not_supported` sem metadado prévio de endpoint), mantendo retry único em `401` e `X-Initiator` dinâmico
-- [ ] Atualizar testes em `src/infrastructure/llm/CopilotAdapter.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotAdapter.test.ts`
+- [x] Injetar `modelCatalog?: ICopilotModelCatalog` no `CopilotAdapter` e selecionar estratégia com base em `supportedEndpoints` (`/responses` vs `/chat/completions`)
+- [x] Implementar fallback defensivo (1 tentativa via `/responses` caso `/chat/completions` retorne `400` com `unsupported_api_for_model`/`model_not_supported` sem metadado prévio de endpoint), mantendo retry único em `401` e `X-Initiator` dinâmico
+- [x] Atualizar testes em `src/infrastructure/llm/CopilotAdapter.test.ts` e validar `npx vitest run src/infrastructure/llm/CopilotAdapter.test.ts`
 
 ### T6: Conectar `CopilotModelCatalogService` na `LLMFactory` e no `container.ts`
-- [ ] Adicionar `configureCopilotModelCatalog` / `resetCopilotModelCatalog` e `options.copilotModelCatalog` em `src/infrastructure/llm/LLMFactory.ts`, injetando o catálogo no `CopilotAdapter`
-- [ ] Registrar `copilotModelCatalogService` na `LLMFactory` em `src/config/container.ts`
-- [ ] Atualizar testes em `src/infrastructure/llm/LLMFactory.test.ts` e validar `npx vitest run src/infrastructure/llm/LLMFactory.test.ts`
+- [x] Adicionar `configureCopilotModelCatalog` / `resetCopilotModelCatalog` e `options.copilotModelCatalog` em `src/infrastructure/llm/LLMFactory.ts`, injetando o catálogo no `CopilotAdapter`
+- [x] Registrar `copilotModelCatalogService` na `LLMFactory` em `src/config/container.ts`
+- [x] Atualizar testes em `src/infrastructure/llm/LLMFactory.test.ts` e validar `npx vitest run src/infrastructure/llm/LLMFactory.test.ts`
 
 ---
 

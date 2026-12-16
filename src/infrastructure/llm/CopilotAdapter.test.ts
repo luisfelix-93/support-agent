@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CopilotAdapter } from './CopilotAdapter.js';
 import type { ICopilotTokenProvider } from './CopilotTokenService.js';
+import type { ICopilotModelCatalog } from './CopilotModelCatalogService.js';
 import { ChatContext } from '../../domain/ChatContext.js';
 import { Message } from '../../domain/Message.js';
 
-const { mockCreate, openAIConstructorArgs } = vi.hoisted(() => ({
-    mockCreate: vi.fn(),
+const { mockChatCreate, mockResponsesCreate, openAIConstructorArgs } = vi.hoisted(() => ({
+    mockChatCreate: vi.fn(),
+    mockResponsesCreate: vi.fn(),
     openAIConstructorArgs: [] as Array<Record<string, unknown>>,
 }));
 
@@ -15,8 +17,11 @@ vi.mock('openai', () => ({
         return {
             chat: {
                 completions: {
-                    create: mockCreate,
+                    create: mockChatCreate,
                 },
+            },
+            responses: {
+                create: mockResponsesCreate,
             },
         };
     }),
@@ -42,7 +47,7 @@ describe('CopilotAdapter', () => {
     it('deve configurar cliente OpenAI com endpoint e headers do Copilot e retornar resposta de texto com usage', async () => {
         const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
 
-        mockCreate.mockResolvedValueOnce({
+        mockChatCreate.mockResolvedValueOnce({
             choices: [{ message: { content: 'Resposta via Copilot' } }],
             usage: {
                 prompt_tokens: 100,
@@ -77,7 +82,7 @@ describe('CopilotAdapter', () => {
                 'X-Initiator': 'user',
             },
         });
-        expect(mockCreate).toHaveBeenCalledWith({
+        expect(mockChatCreate).toHaveBeenCalledWith({
             model: 'gpt-4o',
             messages: [
                 { role: 'system', content: 'Seja objetivo' },
@@ -108,7 +113,7 @@ describe('CopilotAdapter', () => {
     it('deve retornar tool_call com usage quando Copilot solicitar execução de ferramenta', async () => {
         const adapter = new CopilotAdapter('ws-1', 'claude-3.5-sonnet', tokenServiceMock);
 
-        mockCreate.mockResolvedValueOnce({
+        mockChatCreate.mockResolvedValueOnce({
             choices: [
                 {
                     message: {
@@ -163,7 +168,7 @@ describe('CopilotAdapter', () => {
             });
 
         const unauthorizedError = Object.assign(new Error('Unauthorized'), { status: 401 });
-        mockCreate
+        mockChatCreate
             .mockRejectedValueOnce(unauthorizedError)
             .mockResolvedValueOnce({
                 choices: [{ message: { content: 'Sucesso após retry' } }],
@@ -175,7 +180,7 @@ describe('CopilotAdapter', () => {
         expect(tokenServiceMock.invalidateToken).toHaveBeenCalledTimes(1);
         expect(tokenServiceMock.invalidateToken).toHaveBeenCalledWith('ws-1');
         expect(tokenServiceMock.getCopilotToken).toHaveBeenCalledTimes(2);
-        expect(mockCreate).toHaveBeenCalledTimes(2);
+        expect(mockChatCreate).toHaveBeenCalledTimes(2);
         expect(openAIConstructorArgs[1]).toEqual(
             expect.objectContaining({
                 apiKey: 'renewed-token',
@@ -192,26 +197,26 @@ describe('CopilotAdapter', () => {
         const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
 
         const unauthorizedError = Object.assign(new Error('Still unauthorized'), { status: 401 });
-        mockCreate.mockRejectedValue(unauthorizedError);
+        mockChatCreate.mockRejectedValue(unauthorizedError);
 
         const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
 
         await expect(adapter.generateResponse(context)).rejects.toThrow('Still unauthorized');
         expect(tokenServiceMock.invalidateToken).toHaveBeenCalledTimes(1);
-        expect(mockCreate).toHaveBeenCalledTimes(2);
+        expect(mockChatCreate).toHaveBeenCalledTimes(2);
     });
 
     it('não deve invalidar token nem fazer retry para erros diferentes de 401', async () => {
         const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
 
         const serverError = Object.assign(new Error('Rate limit'), { status: 429 });
-        mockCreate.mockRejectedValueOnce(serverError);
+        mockChatCreate.mockRejectedValueOnce(serverError);
 
         const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
 
         await expect(adapter.generateResponse(context)).rejects.toThrow('Rate limit');
         expect(tokenServiceMock.invalidateToken).not.toHaveBeenCalled();
-        expect(mockCreate).toHaveBeenCalledTimes(1);
+        expect(mockChatCreate).toHaveBeenCalledTimes(1);
     });
 
     it.each<['assistant' | 'system']>([['assistant'], ['system']])(
@@ -219,7 +224,7 @@ describe('CopilotAdapter', () => {
         async (lastRole) => {
             const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
 
-            mockCreate.mockResolvedValueOnce({
+            mockChatCreate.mockResolvedValueOnce({
                 choices: [{ message: { content: 'Continuação do agente' } }],
             });
 
@@ -243,4 +248,208 @@ describe('CopilotAdapter', () => {
             });
         }
     );
+
+    describe('Protocol Routing & Fallback', () => {
+        function createModelCatalogMock(
+            getModelByIdImpl?: ICopilotModelCatalog['getModelById']
+        ): ICopilotModelCatalog {
+            return {
+                listModels: vi.fn().mockResolvedValue([]),
+                getModelById: vi.fn(getModelByIdImpl ?? (async () => null)),
+                invalidateCache: vi.fn().mockResolvedValue(undefined),
+            };
+        }
+
+        it('deve rotear diretamente para /responses quando supportedEndpoints incluir apenas /responses', async () => {
+            const modelCatalog = createModelCatalogMock(async () => ({
+                id: 'gpt-5-codex',
+                name: 'GPT-5 Codex',
+                supportedEndpoints: ['/responses'],
+            }));
+            const adapter = new CopilotAdapter('ws-1', 'gpt-5-codex', tokenServiceMock, modelCatalog);
+            mockResponsesCreate.mockResolvedValueOnce({
+                output_text: 'Resposta via Responses API',
+                usage: {
+                    input_tokens: 50,
+                    output_tokens: 15,
+                    total_tokens: 65,
+                },
+            });
+            const context = new ChatContext('thread-1', 'ws-1', [
+                new Message('m-1', 'system', 'Seja direto'),
+                new Message('m-2', 'user', 'Refatore esta função'),
+            ]);
+
+            const result = await adapter.generateResponse(context);
+
+            expect(modelCatalog.getModelById).toHaveBeenCalledWith('ws-1', 'gpt-5-codex');
+            expect(mockResponsesCreate).toHaveBeenCalledTimes(1);
+            expect(mockChatCreate).not.toHaveBeenCalled();
+            expect(result).toEqual({
+                type: 'text',
+                content: 'Resposta via Responses API',
+                usage: {
+                    inputTokens: 50,
+                    outputTokens: 15,
+                    totalTokens: 65,
+                },
+            });
+        });
+
+        it('deve priorizar /chat/completions quando modelo suportar ambos endpoints', async () => {
+            const modelCatalog = createModelCatalogMock(async () => ({
+                id: 'gpt-4o',
+                name: 'GPT-4o',
+                supportedEndpoints: ['/chat/completions', '/responses'],
+            }));
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock, modelCatalog);
+            mockChatCreate.mockResolvedValueOnce({
+                choices: [{ message: { content: 'Via Chat Completions' } }],
+            });
+            const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
+
+            const result = await adapter.generateResponse(context);
+
+            expect(mockChatCreate).toHaveBeenCalledTimes(1);
+            expect(mockResponsesCreate).not.toHaveBeenCalled();
+            expect(result).toEqual({
+                type: 'text',
+                content: 'Via Chat Completions',
+            });
+        });
+
+        it.each<{
+            scenario: string;
+            createCatalog: () => ICopilotModelCatalog | undefined;
+            chatError: Record<string, unknown>;
+        }>([
+            {
+                scenario: 'sem modelCatalog e erro code=unsupported_api_for_model',
+                createCatalog: () => undefined,
+                chatError: { status: 400, code: 'unsupported_api_for_model' },
+            },
+            {
+                scenario: 'getModelById retorna null e erro error.code=model_not_supported',
+                createCatalog: () => createModelCatalogMock(async () => null),
+                chatError: { status: 400, error: { code: 'model_not_supported' } },
+            },
+            {
+                scenario: 'supportedEndpoints omitido no catálogo e erro code=unsupported_api_for_model',
+                createCatalog: () =>
+                    createModelCatalogMock(async () => ({
+                        id: 'codex-preview',
+                        name: 'Codex Preview',
+                    })),
+                chatError: { status: 400, code: 'unsupported_api_for_model' },
+            },
+        ])(
+            'deve executar fallback único para /responses quando $scenario',
+            async ({ createCatalog, chatError }) => {
+                const modelCatalog = createCatalog();
+                const adapter = new CopilotAdapter('ws-1', 'codex-preview', tokenServiceMock, modelCatalog);
+                mockChatCreate.mockRejectedValueOnce(Object.assign(new Error('Unsupported API'), chatError));
+                mockResponsesCreate.mockResolvedValueOnce({
+                    output_text: 'Sucesso no fallback',
+                });
+                const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Ajuda')]);
+
+                const result = await adapter.generateResponse(context);
+
+                expect(mockChatCreate).toHaveBeenCalledTimes(1);
+                expect(mockResponsesCreate).toHaveBeenCalledTimes(1);
+                expect(result).toEqual({
+                    type: 'text',
+                    content: 'Sucesso no fallback',
+                });
+            }
+        );
+
+        it("não deve fazer fallback quando modelo possui metadado explícito ['/chat/completions']", async () => {
+            const modelCatalog = createModelCatalogMock(async () => ({
+                id: 'gpt-4o',
+                name: 'GPT-4o',
+                supportedEndpoints: ['/chat/completions'],
+            }));
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock, modelCatalog);
+            const error = Object.assign(new Error('Unsupported API'), {
+                status: 400,
+                code: 'unsupported_api_for_model',
+            });
+            mockChatCreate.mockRejectedValueOnce(error);
+            const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
+
+            await expect(adapter.generateResponse(context)).rejects.toThrow('Unsupported API');
+            expect(mockChatCreate).toHaveBeenCalledTimes(1);
+            expect(mockResponsesCreate).not.toHaveBeenCalled();
+        });
+
+        it.each<Record<string, unknown>>([
+            { status: 429, code: 'unsupported_api_for_model' },
+            { status: 500, error: { code: 'model_not_supported' } },
+            { status: 400, code: 'invalid_request_error' },
+        ])('não deve fazer fallback para erro %j mesmo sem metadado de endpoint', async (errProps) => {
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
+            mockChatCreate.mockRejectedValueOnce(Object.assign(new Error('Request failed'), errProps));
+            const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
+
+            await expect(adapter.generateResponse(context)).rejects.toThrow('Request failed');
+            expect(mockChatCreate).toHaveBeenCalledTimes(1);
+            expect(mockResponsesCreate).not.toHaveBeenCalled();
+        });
+
+        it('deve degradar graciosamente para /chat/completions quando getModelById falhar', async () => {
+            const modelCatalog = createModelCatalogMock(async () => {
+                throw new Error('Redis timeout');
+            });
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock, modelCatalog);
+            mockChatCreate.mockResolvedValueOnce({
+                choices: [{ message: { content: 'Fallback resiliente' } }],
+            });
+            const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
+
+            const result = await adapter.generateResponse(context);
+
+            expect(mockChatCreate).toHaveBeenCalledTimes(1);
+            expect(mockResponsesCreate).not.toHaveBeenCalled();
+            expect(result).toEqual({
+                type: 'text',
+                content: 'Fallback resiliente',
+            });
+        });
+
+        it('deve executar retry 401 quando roteado para /responses', async () => {
+            const modelCatalog = createModelCatalogMock(async () => ({
+                id: 'gpt-5-codex',
+                name: 'GPT-5 Codex',
+                supportedEndpoints: ['/responses'],
+            }));
+            const adapter = new CopilotAdapter('ws-1', 'gpt-5-codex', tokenServiceMock, modelCatalog);
+            vi.mocked(tokenServiceMock.getCopilotToken)
+                .mockResolvedValueOnce({
+                    token: 'expired-token',
+                    apiEndpoint: 'https://api.githubcopilot.com',
+                    expiresAt: 1000,
+                })
+                .mockResolvedValueOnce({
+                    token: 'renewed-token',
+                    apiEndpoint: 'https://api.githubcopilot.com',
+                    expiresAt: 2000,
+                });
+            mockResponsesCreate
+                .mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }))
+                .mockResolvedValueOnce({ output_text: 'Sucesso após 401 em /responses' });
+            const context = new ChatContext('thread-1', 'ws-1', [new Message('m-1', 'user', 'Olá')]);
+
+            const result = await adapter.generateResponse(context);
+
+            expect(tokenServiceMock.invalidateToken).toHaveBeenCalledTimes(1);
+            expect(tokenServiceMock.invalidateToken).toHaveBeenCalledWith('ws-1');
+            expect(mockResponsesCreate).toHaveBeenCalledTimes(2);
+            expect(mockChatCreate).not.toHaveBeenCalled();
+            expect(result).toEqual({
+                type: 'text',
+                content: 'Sucesso após 401 em /responses',
+            });
+        });
+    });
 });
