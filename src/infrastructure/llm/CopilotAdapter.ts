@@ -3,13 +3,7 @@ import type { ILLMProvider, LLMResponse } from '../../domain/ports/ILLMProvider.
 import type { ChatContext } from '../../domain/ChatContext.js';
 import { ToolCall } from '../../domain/ToolCall.js';
 import type { ICopilotTokenProvider } from './CopilotTokenService.js';
-
-const COPILOT_DEFAULT_HEADERS = {
-    'Copilot-Integration-Id': 'vscode-chat',
-    'Editor-Version': 'vscode/1.96.0',
-    'Editor-Plugin-Version': 'copilot-chat/0.24.0',
-    'Openai-Intent': 'conversation-panel',
-};
+import { buildCopilotInferenceHeaders, type CopilotInitiator } from './CopilotHeaders.js';
 
 export class CopilotAdapter implements ILLMProvider {
     public readonly providerName = 'github-copilot';
@@ -41,12 +35,16 @@ export class CopilotAdapter implements ILLMProvider {
                   }))
                 : undefined;
 
+        const lastMessage = context.messages[context.messages.length - 1];
+        const initiator: CopilotInitiator =
+            lastMessage && lastMessage.role !== 'user' ? 'agent' : 'user';
+
         const executeCompletion = async () => {
             const { token, apiEndpoint } = await this.tokenService.getCopilotToken(this.workspaceId);
             const client = new OpenAI({
                 apiKey: token,
                 baseURL: apiEndpoint,
-                defaultHeaders: COPILOT_DEFAULT_HEADERS,
+                defaultHeaders: buildCopilotInferenceHeaders({ initiator }),
             });
 
             return client.chat.completions.create({

@@ -101,9 +101,9 @@ describe('CopilotTokenService', () => {
                 headers: {
                     Authorization: 'token ghu_valid_access_token',
                     Accept: 'application/json',
-                    'Editor-Version': 'vscode/1.96.0',
-                    'Editor-Plugin-Version': 'copilot-chat/0.24.0',
-                    'User-Agent': 'GitHubCopilotChat/0.24.0',
+                    'Editor-Version': 'vscode/1.106.3',
+                    'Editor-Plugin-Version': 'copilot-chat/0.35.0',
+                    'User-Agent': 'GitHubCopilotChat/0.35.0',
                 },
                 signal: expect.any(AbortSignal),
             })

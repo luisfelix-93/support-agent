@@ -24,22 +24,39 @@ describe('UpdateWorkspaceLlmConfigUseCase', () => {
     const eligibleGpt4o: CopilotModelSummary = {
         id: 'gpt-4o',
         name: 'GPT-4o',
+        modelPickerEnabled: true,
         capabilities: { type: 'chat', supports: { tool_calls: true } },
     };
     const eligibleClaude: CopilotModelSummary = {
         id: 'claude-3.5-sonnet',
         name: 'Claude 3.5 Sonnet',
+        modelPickerEnabled: true,
         capabilities: { type: 'chat', supports: { tool_calls: true } },
     };
     const ineligibleNoToolCalls: CopilotModelSummary = {
         id: 'o1-mini',
         name: 'o1-mini',
+        modelPickerEnabled: true,
         capabilities: { type: 'chat', supports: { tool_calls: false } },
     };
     const ineligibleEmbeddings: CopilotModelSummary = {
         id: 'text-embedding-3-small',
         name: 'Text Embedding 3 Small',
+        modelPickerEnabled: true,
         capabilities: { type: 'embeddings', supports: { tool_calls: true } },
+    };
+    const ineligiblePickerDisabled: CopilotModelSummary = {
+        id: 'kimi-k3-base',
+        name: 'Experimental',
+        modelPickerEnabled: false,
+        capabilities: { type: 'chat', supports: { tool_calls: true } },
+    };
+    const ineligiblePolicyDisabled: CopilotModelSummary = {
+        id: 'gpt-5-preview',
+        name: 'GPT-5 Preview',
+        modelPickerEnabled: true,
+        policyState: 'disabled',
+        capabilities: { type: 'chat', supports: { tool_calls: true } },
     };
 
     beforeEach(() => {
@@ -56,6 +73,8 @@ describe('UpdateWorkspaceLlmConfigUseCase', () => {
                     eligibleClaude,
                     ineligibleNoToolCalls,
                     ineligibleEmbeddings,
+                    ineligiblePickerDisabled,
+                    ineligiblePolicyDisabled,
                 ]),
         };
         mockCopilotAuthRepository = {
@@ -225,6 +244,14 @@ describe('UpdateWorkspaceLlmConfigUseCase', () => {
 
         await expect(
             useCase.execute({ workspaceId: 'ws-1', provider: 'github-copilot', model: 'unknown-model' })
+        ).rejects.toThrow(InvalidWorkspaceLlmConfigError);
+
+        await expect(
+            useCase.execute({ workspaceId: 'ws-1', provider: 'github-copilot', model: 'kimi-k3-base' })
+        ).rejects.toThrow(InvalidWorkspaceLlmConfigError);
+
+        await expect(
+            useCase.execute({ workspaceId: 'ws-1', provider: 'github-copilot', model: 'gpt-5-preview' })
         ).rejects.toThrow(InvalidWorkspaceLlmConfigError);
 
         expect(mockTenantRepository.updateLlmConfig).not.toHaveBeenCalled();

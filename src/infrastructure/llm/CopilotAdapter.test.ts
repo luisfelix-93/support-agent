@@ -71,9 +71,10 @@ describe('CopilotAdapter', () => {
             baseURL: 'https://api.githubcopilot.com',
             defaultHeaders: {
                 'Copilot-Integration-Id': 'vscode-chat',
-                'Editor-Version': 'vscode/1.96.0',
-                'Editor-Plugin-Version': 'copilot-chat/0.24.0',
+                'Editor-Version': 'vscode/1.106.3',
+                'Editor-Plugin-Version': 'copilot-chat/0.35.0',
                 'Openai-Intent': 'conversation-panel',
+                'X-Initiator': 'user',
             },
         });
         expect(mockCreate).toHaveBeenCalledWith({
@@ -212,4 +213,34 @@ describe('CopilotAdapter', () => {
         expect(tokenServiceMock.invalidateToken).not.toHaveBeenCalled();
         expect(mockCreate).toHaveBeenCalledTimes(1);
     });
+
+    it.each<['assistant' | 'system']>([['assistant'], ['system']])(
+        'deve enviar X-Initiator "agent" quando a última mensagem tiver role "%s"',
+        async (lastRole) => {
+            const adapter = new CopilotAdapter('ws-1', 'gpt-4o', tokenServiceMock);
+
+            mockCreate.mockResolvedValueOnce({
+                choices: [{ message: { content: 'Continuação do agente' } }],
+            });
+
+            const context = new ChatContext('thread-1', 'ws-1', [
+                new Message('m-1', 'user', 'Inicie a análise'),
+                new Message('m-2', lastRole, 'Contexto adicional do sistema/assistente'),
+            ]);
+
+            await adapter.generateResponse(context);
+
+            expect(openAIConstructorArgs[0]).toEqual({
+                apiKey: 'copilot-session-token-1',
+                baseURL: 'https://api.githubcopilot.com',
+                defaultHeaders: {
+                    'Copilot-Integration-Id': 'vscode-chat',
+                    'Editor-Version': 'vscode/1.106.3',
+                    'Editor-Plugin-Version': 'copilot-chat/0.35.0',
+                    'Openai-Intent': 'conversation-panel',
+                    'X-Initiator': 'agent',
+                },
+            });
+        }
+    );
 });

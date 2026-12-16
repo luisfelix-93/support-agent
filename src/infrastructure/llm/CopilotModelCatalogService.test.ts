@@ -40,6 +40,7 @@ describe('isEligibleCopilotModel', () => {
             isEligibleCopilotModel({
                 id: 'claude-3.5-sonnet',
                 name: 'Claude 3.5 Sonnet',
+                modelPickerEnabled: true,
                 capabilities: {
                     type: 'chat',
                     family: 'claude',
@@ -67,10 +68,46 @@ describe('isEligibleCopilotModel', () => {
         const model = {
             id: 'test-model',
             name: 'Test Model',
+            modelPickerEnabled: true,
             capabilities: capabilities as Record<string, unknown>,
         };
 
         expect(isEligibleCopilotModel(model)).toBe(false);
+    });
+
+    it.each<{ label: string; overrides: Partial<CopilotModelSummary>; expected: boolean }>([
+        { label: 'modelPickerEnabled é false', overrides: { modelPickerEnabled: false }, expected: false },
+        { label: 'modelPickerEnabled é undefined', overrides: { modelPickerEnabled: undefined }, expected: false },
+        { label: 'policyState é "enabled"', overrides: { policyState: 'enabled' }, expected: true },
+        { label: 'policyState é "disabled"', overrides: { policyState: 'disabled' }, expected: false },
+        { label: 'policyState é "unconfigured"', overrides: { policyState: 'unconfigured' }, expected: false },
+        {
+            label: 'supportedEndpoints contém "/chat/completions"',
+            overrides: { supportedEndpoints: ['/chat/completions'] },
+            expected: true,
+        },
+        {
+            label: 'supportedEndpoints contém "/responses"',
+            overrides: { supportedEndpoints: ['/responses'] },
+            expected: true,
+        },
+        {
+            label: 'supportedEndpoints contém "chat/completions" sem barra inicial',
+            overrides: { supportedEndpoints: ['chat/completions'] },
+            expected: true,
+        },
+        {
+            label: 'supportedEndpoints contém apenas "/embeddings"',
+            overrides: { supportedEndpoints: ['/embeddings'] },
+            expected: false,
+        },
+        {
+            label: 'supportedEndpoints é array vazio',
+            overrides: { supportedEndpoints: [] },
+            expected: false,
+        },
+    ])('deve retornar $expected quando $label', ({ overrides, expected }) => {
+        expect(isEligibleCopilotModel(makeEligibleModel(overrides))).toBe(expected);
     });
 });
 
@@ -158,23 +195,14 @@ describe('CopilotModelCatalogService', () => {
                         Authorization: 'Bearer copilot-token-xyz',
                         Accept: 'application/json',
                         'Copilot-Integration-Id': 'vscode-chat',
-                        'Editor-Version': 'vscode/1.96.0',
-                        'Editor-Plugin-Version': 'copilot-chat/0.24.0',
+                        'Editor-Version': 'vscode/1.106.3',
+                        'Editor-Plugin-Version': 'copilot-chat/0.35.0',
                     },
                     signal: expect.any(AbortSignal),
                 })
             );
 
-            expect(models).toEqual([
-                makeEligibleModel(),
-                {
-                    id: 'claude-3.5-sonnet',
-                    name: 'claude-3.5-sonnet',
-                    vendor: 'anthropic',
-                    modelPickerEnabled: false,
-                    capabilities: { type: 'chat', supports: { tool_calls: true } },
-                },
-            ]);
+            expect(models).toEqual([makeEligibleModel()]);
         });
 
         it('deve aceitar payload com propriedade models quando data não existir e retornar apenas elegíveis', async () => {
@@ -186,6 +214,7 @@ describe('CopilotModelCatalogService', () => {
                         {
                             id: 'o3-mini',
                             name: 'o3-mini',
+                            model_picker_enabled: true,
                             capabilities: { type: 'chat', supports: { tool_calls: true } },
                         },
                         {
@@ -202,6 +231,7 @@ describe('CopilotModelCatalogService', () => {
                 {
                     id: 'o3-mini',
                     name: 'o3-mini',
+                    modelPickerEnabled: true,
                     capabilities: { type: 'chat', supports: { tool_calls: true } },
                 },
             ]);
@@ -408,7 +438,7 @@ describe('CopilotModelCatalogService', () => {
 
         it('deve sanitizar propriedades extras e __proto__ ao ler modelos do cache Redis', async () => {
             const poisonedJson =
-                '[{"id":"gpt-4o","name":"GPT-4o","extra":"ignored","capabilities":{"type":"chat","supports":{"tool_calls":true},"__proto__":{"polluted":true}}}]';
+                '[{"id":"gpt-4o","name":"GPT-4o","modelPickerEnabled":true,"extra":"ignored","capabilities":{"type":"chat","supports":{"tool_calls":true},"__proto__":{"polluted":true}}}]';
             vi.mocked(redisMock.get).mockResolvedValueOnce(poisonedJson);
 
             const models = await catalogServiceWithRedis.listModels('ws-1');
@@ -417,10 +447,204 @@ describe('CopilotModelCatalogService', () => {
                 {
                     id: 'gpt-4o',
                     name: 'GPT-4o',
+                    modelPickerEnabled: true,
                     capabilities: { type: 'chat', supports: { tool_calls: true } },
                 },
             ]);
             expect(Object.prototype.hasOwnProperty.call(models[0], 'extra')).toBe(false);
+        });
+
+        it('deve normalizar policy.state e supported_endpoints, rejeitar kimi-k3-base e manter gpt-6.1-sol', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'kimi-k3-base',
+                            name: 'Experimental',
+                            vendor: 'moonshot',
+                            model_picker_enabled: false,
+                            policy: { state: 'enabled' },
+                            supported_endpoints: ['/chat/completions'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'gpt-6.1-sol',
+                            name: 'GPT-6.1 Sol',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            policy: { state: 'ENABLED' },
+                            supported_endpoints: ['/responses', 'responses', '/chat/completions'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                        {
+                            id: 'disabled-policy-model',
+                            name: 'Disabled Policy',
+                            model_picker_enabled: true,
+                            policy: { state: 'disabled' },
+                            supported_endpoints: ['/chat/completions'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const models = await catalogService.listModels('ws-1');
+
+            expect(models).toEqual([
+                {
+                    id: 'gpt-6.1-sol',
+                    name: 'GPT-6.1 Sol',
+                    vendor: 'openai',
+                    modelPickerEnabled: true,
+                    policyState: 'enabled',
+                    supportedEndpoints: ['/responses', '/chat/completions'],
+                    capabilities: { type: 'chat', supports: { tool_calls: true } },
+                },
+            ]);
+        });
+
+        it('deve preservar policyState e supportedEndpoints no round-trip pelo cache Redis', async () => {
+            const store = new Map<string, string>();
+            vi.mocked(redisMock.get).mockImplementation(async (key) => store.get(key) ?? null);
+            vi.mocked(redisMock.set).mockImplementation(async (key, value) => {
+                store.set(key, value);
+                return 'OK';
+            });
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-6.1-sol',
+                            name: 'GPT-6.1 Sol',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            policy: { state: 'enabled' },
+                            supported_endpoints: ['/responses'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const first = await catalogServiceWithRedis.listModels('ws-1');
+            const second = await catalogServiceWithRedis.listModels('ws-1');
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(second).toEqual(first);
+            expect(second).toEqual([
+                {
+                    id: 'gpt-6.1-sol',
+                    name: 'GPT-6.1 Sol',
+                    vendor: 'openai',
+                    modelPickerEnabled: true,
+                    policyState: 'enabled',
+                    supportedEndpoints: ['/responses'],
+                    capabilities: { type: 'chat', supports: { tool_calls: true } },
+                },
+            ]);
+        });
+    });
+
+    describe('getModelById', () => {
+        it('deve retornar o resumo normalizado incluindo supportedEndpoints quando o modelo for encontrado', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-6.1-sol',
+                            name: 'GPT-6.1 Sol',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            policy: { state: 'enabled' },
+                            supported_endpoints: ['/responses'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const model = await catalogService.getModelById('ws-1', '  gpt-6.1-sol  ');
+
+            expect(model).toEqual({
+                id: 'gpt-6.1-sol',
+                name: 'GPT-6.1 Sol',
+                vendor: 'openai',
+                modelPickerEnabled: true,
+                policyState: 'enabled',
+                supportedEndpoints: ['/responses'],
+                capabilities: { type: 'chat', supports: { tool_calls: true } },
+            });
+        });
+
+        it('deve retornar null quando o modelo não existir ou não for elegível', async () => {
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'kimi-k3-base',
+                            name: 'Experimental',
+                            model_picker_enabled: false,
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const missing = await catalogService.getModelById('ws-1', 'kimi-k3-base');
+
+            expect(missing).toBeNull();
+        });
+
+        it.each(['', '   '])('deve retornar null para modelId em branco ("%s") sem consultar upstream ou cache', async (blankId) => {
+            const result = await catalogServiceWithRedis.getModelById('ws-1', blankId);
+
+            expect(result).toBeNull();
+            expect(tokenServiceMock.getCopilotToken).not.toHaveBeenCalled();
+            expect(redisMock.get).not.toHaveBeenCalled();
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('deve reutilizar cache Redis entre chamadas consecutivas de getModelById', async () => {
+            const store = new Map<string, string>();
+            vi.mocked(redisMock.get).mockImplementation(async (key) => store.get(key) ?? null);
+            vi.mocked(redisMock.set).mockImplementation(async (key, value) => {
+                store.set(key, value);
+                return 'OK';
+            });
+
+            fetchMock.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    data: [
+                        {
+                            id: 'gpt-4o',
+                            name: 'GPT-4o',
+                            vendor: 'openai',
+                            model_picker_enabled: true,
+                            supported_endpoints: ['/chat/completions'],
+                            capabilities: { type: 'chat', supports: { tool_calls: true } },
+                        },
+                    ],
+                }),
+            });
+
+            const first = await catalogServiceWithRedis.getModelById('ws-1', 'gpt-4o');
+            const second = await catalogServiceWithRedis.getModelById('ws-1', 'gpt-4o');
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(redisMock.get).toHaveBeenCalledTimes(2);
+            expect(first).toEqual(second);
+            expect(second?.supportedEndpoints).toEqual(['/chat/completions']);
         });
     });
 

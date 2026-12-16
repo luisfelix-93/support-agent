@@ -1,11 +1,9 @@
 import type { Redis } from 'ioredis';
 import type { ICopilotAuthRepository } from '../../domain/ports/ICopilotAuthRepository.js';
+import { buildCopilotTokenHeaders } from './CopilotHeaders.js';
 
 const COPILOT_TOKEN_URL = 'https://api.github.com/copilot_internal/v2/token';
 const DEFAULT_COPILOT_API_ENDPOINT = 'https://api.githubcopilot.com';
-const COPILOT_EDITOR_VERSION = 'vscode/1.96.0';
-const COPILOT_PLUGIN_VERSION = 'copilot-chat/0.24.0';
-const COPILOT_USER_AGENT = 'GitHubCopilotChat/0.24.0';
 const CACHE_EXPIRY_BUFFER_SECONDS = 60;
 const REDIS_TTL_BUFFER_SECONDS = 120;
 const MIN_REDIS_TTL_SECONDS = 30;
@@ -65,13 +63,7 @@ export class CopilotTokenService implements ICopilotTokenProvider {
 
         const response = await fetch(COPILOT_TOKEN_URL, {
             method: 'GET',
-            headers: {
-                Authorization: `token ${auth.githubAccessToken}`,
-                Accept: 'application/json',
-                'Editor-Version': COPILOT_EDITOR_VERSION,
-                'Editor-Plugin-Version': COPILOT_PLUGIN_VERSION,
-                'User-Agent': COPILOT_USER_AGENT,
-            },
+            headers: buildCopilotTokenHeaders(auth.githubAccessToken),
             signal: AbortSignal.timeout(COPILOT_TOKEN_TIMEOUT_MS),
         });
 
